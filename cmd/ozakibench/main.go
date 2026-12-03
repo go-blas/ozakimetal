@@ -13,6 +13,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"os"
 	"runtime"
 	"slices"
@@ -24,6 +25,10 @@ import (
 	"github.com/go-blas/ozakimetal"
 	"github.com/go-hamadryad/hamadryad/cobra"
 )
+
+// maxWorkBytes is 64 GiB, capped at the platform's int so that a 32-bit build
+// (which ozaki refuses above its int) still runs the table.
+var maxWorkBytes = min(int64(1)<<36, int64(math.MaxInt))
 
 var (
 	osExit      = os.Exit
@@ -153,7 +158,7 @@ func table(w io.Writer, cfg config, ref gemmer, be ozaki.Backend, stats func() o
 			return err
 		}
 		for _, s := range cfg.moduli {
-			opt := &ozaki.Options{Moduli: s, Backend: be, MaxWorkBytes: 1 << 36}
+			opt := &ozaki.Options{Moduli: s, Backend: be, MaxWorkBytes: maxWorkBytes}
 			if err := ozaki.Gemm(n, n, n, a, n, b, n, co, n, opt); err != nil {
 				return fmt.Errorf("n=%d moduli=%d: %w", n, s, err)
 			}
