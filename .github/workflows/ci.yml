@@ -1,0 +1,52 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+# The package builds on every OS (go-macos/metal is purego and returns
+# ErrUnsupported off macOS). The GPU tests skip, with a stated reason, where
+# Open fails (no Metal, or a GPU without SIMD-group matrix support, as on a
+# virtualised hosted runner); the software model of the kernel's arithmetic
+# (Model, with a Kc parameter) runs everywhere, so T2 is exercised on all three
+# lanes. The skip is visible: the log of `go test -v` names it.
+jobs:
+  test:
+    name: test (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version: 1.27.4
+      - run: go version
+      - name: gofmt must print nothing
+        shell: bash
+        run: |
+          out=$(gofmt -l .)
+          if [ -n "$out" ]; then echo "::error::gofmt -l lists: $out"; exit 1; fi
+      - run: go vet ./...
+      - run: go build ./...
+      - name: Test (verbose, so a GPU skip names its reason)
+        run: go test -race -count=1 -v ./...
+
+  govulncheck:
+    name: govulncheck
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version: 1.27.4
+      # A `tool` of internal/cmd, run against the module from the root: `go run
+      # pkg@version` asks sum.golang.org about the module's LATEST release.
+      - run: go tool -modfile=internal/cmd/go.mod govulncheck ./...
