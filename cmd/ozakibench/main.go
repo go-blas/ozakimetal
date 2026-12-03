@@ -25,7 +25,11 @@ import (
 	"github.com/go-hamadryad/hamadryad/cobra"
 )
 
-var osExit = os.Exit
+var (
+	osExit      = os.Exit
+	setenv      = os.Setenv
+	openBackend = ozakimetal.Open
+)
 
 // Platform seams, filled by accelerate_darwin.go.
 var (
@@ -106,7 +110,7 @@ func run(w io.Writer, cfg config) error {
 	}
 	if cfg.single {
 		// Accelerate reads the variable when it first loads.
-		if err := os.Setenv("VECLIB_MAXIMUM_THREADS", "1"); err != nil {
+		if err := setenv("VECLIB_MAXIMUM_THREADS", "1"); err != nil {
 			return err
 		}
 		runtime.GOMAXPROCS(1)
@@ -122,7 +126,7 @@ func run(w io.Writer, cfg config) error {
 	if err != nil {
 		return err
 	}
-	be, err := ozakimetal.Open()
+	be, err := openBackend()
 	if err != nil {
 		return err
 	}

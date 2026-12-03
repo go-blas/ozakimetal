@@ -14,13 +14,20 @@ const (
 	cblasNoTrans  = 111
 )
 
+// Seams for the tests.
+var (
+	accelerateLib       = "/System/Library/Frameworks/Accelerate.framework/Accelerate"
+	libSystem           = "/usr/lib/libSystem.B.dylib"
+	loadSamples   int32 = 3
+)
+
 func init() {
 	openRef = openAccelerate
 	loadAvg = getLoadAvg
 }
 
 func openAccelerate() (gemmer, error) {
-	h, err := purego.Dlopen("/System/Library/Frameworks/Accelerate.framework/Accelerate", purego.RTLD_NOW|purego.RTLD_GLOBAL)
+	h, err := purego.Dlopen(accelerateLib, purego.RTLD_NOW|purego.RTLD_GLOBAL)
 	if err != nil {
 		return nil, fmt.Errorf("ozakibench: Accelerate: %w", err)
 	}
@@ -36,14 +43,14 @@ func openAccelerate() (gemmer, error) {
 }
 
 func getLoadAvg() (float64, error) {
-	h, err := purego.Dlopen("/usr/lib/libSystem.B.dylib", purego.RTLD_NOW|purego.RTLD_GLOBAL)
+	h, err := purego.Dlopen(libSystem, purego.RTLD_NOW|purego.RTLD_GLOBAL)
 	if err != nil {
 		return 0, err
 	}
 	var getloadavg func(*float64, int32) int32
 	purego.RegisterLibFunc(&getloadavg, h, "getloadavg")
 	var l [3]float64
-	if getloadavg(&l[0], 3) < 1 {
+	if getloadavg(&l[0], loadSamples) < 1 {
 		return 0, errors.New("ozakibench: getloadavg failed")
 	}
 	return l[0], nil
