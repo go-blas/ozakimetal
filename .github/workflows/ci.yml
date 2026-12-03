@@ -38,6 +38,44 @@ jobs:
       - run: go build ./...
       - name: Test (verbose, so a GPU skip names its reason)
         run: go test -race -count=1 -v ./...
+      # An intermittent wrong result (the hosted runner's paravirtual GPU gave
+      # one in one run out of two) shows only when the GPU tests are repeated.
+      # Where Open refuses the device these skip, naming the probe's finding;
+      # where it accepts it, a wrong result in any of the 50 runs fails the lane.
+      - name: GPU tests, repeated
+        if: runner.os == 'macOS'
+        run: go test -short -count=50 -v -run 'Differential|LambdaLying|SelfProbe|GemmEqualsCPU|GemmErrorBound|Concurrent|Lifecycle|LargeK|Refuses' .
+
+  # The module must build and vet with cgo off on every platform it claims
+  # (go-macos/metal is purego), and its tests run on the 32-bit x86 lane, which
+  # an ubuntu runner executes natively.
+  cross:
+    name: cgo off (${{ matrix.goos }}/${{ matrix.goarch }})
+    runs-on: ubuntu-latest
+    env:
+      CGO_ENABLED: "0"
+      GOOS: ${{ matrix.goos }}
+      GOARCH: ${{ matrix.goarch }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {goos: linux, goarch: amd64}
+          - {goos: linux, goarch: "386"}
+          - {goos: linux, goarch: arm}
+          - {goos: windows, goarch: amd64}
+          - {goos: darwin, goarch: arm64}
+          - {goos: darwin, goarch: amd64}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version: 1.27.4
+      - run: go vet ./...
+      - run: go build ./...
+      - name: Run the tests (linux/386 executes on the runner)
+        if: matrix.goos == 'linux' && matrix.goarch == '386'
+        run: go test -short -count=1 ./...
 
   govulncheck:
     name: govulncheck

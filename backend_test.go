@@ -2,6 +2,7 @@ package ozakimetal
 
 import (
 	"errors"
+	"fmt"
 	"math"
 	"math/big"
 	"math/rand"
@@ -25,7 +26,10 @@ func gpuOrSkip(t *testing.T) *Backend {
 		if os.Getenv("OZAKIMETAL_REQUIRE_GPU") == "1" {
 			t.Fatalf("OZAKIMETAL_REQUIRE_GPU=1 but Open failed: %v", err)
 		}
-		if errors.Is(err, ErrUnsupported) || errors.Is(err, metal.ErrNoDevice) || errors.Is(err, ErrNoMatrixUnit) {
+		// ErrInexact: the probe REFUSED this device (a virtualised hosted
+		// runner's GPU that does not compute the contract exactly). That is
+		// Open doing its job, not a failure of the package.
+		if errors.Is(err, ErrUnsupported) || errors.Is(err, metal.ErrNoDevice) || errors.Is(err, ErrNoMatrixUnit) || errors.Is(err, ErrInexact) {
 			t.Skipf("no usable Metal GPU: %v", err)
 		}
 		t.Fatalf("Open: %v", err)
@@ -49,6 +53,9 @@ func gpuKernels(t *testing.T, kc int, probe bool) []*Backend {
 		}
 		if err != nil {
 			if k == kindFloat {
+				if errors.Is(err, ErrInexact) && probe && kc == KC {
+					t.Skipf("the float kernel was refused by the probe on this device: %v", err)
+				}
 				t.Fatalf("float kernel kc=%d: %v", kc, err)
 			}
 			t.Logf("half kernel kc=%d does not build or pass the probe: %v", kc, err)
@@ -84,20 +91,28 @@ type matmuler interface {
 // leading dimensions, and compares bit for bit.
 func diff(t *testing.T, be matmuler, r *rand.Rand, m, n, k int) {
 	t.Helper()
+	if err := diffErr(be, r, m, n, k); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// diffErr is diff returning its verdict, for goroutines other than the test's.
+func diffErr(be matmuler, r *rand.Rand, m, n, k int) error {
 	lda, ldb, ldc := k+r.Intn(3), k+r.Intn(3), n+r.Intn(3)
 	a, bt := randRes(r, m*lda), randRes(r, n*ldb)
 	got, want := make([]int32, m*ldc), make([]int32, m*ldc)
 	if err := be.MatMul(m, n, k, a, lda, bt, ldb, got, ldc); err != nil {
-		t.Fatalf("%s m=%d n=%d k=%d: %v", be.Name(), m, n, k, err)
+		return fmt.Errorf("%s m=%d n=%d k=%d: %v", be.Name(), m, n, k, err)
 	}
 	if err := (ozaki.CPU{}).MatMul(m, n, k, a, lda, bt, ldb, want, ldc); err != nil {
-		t.Fatal(err)
+		return err
 	}
 	for i := 0; i < m; i++ {
 		if !slices.Equal(got[i*ldc:i*ldc+n], want[i*ldc:i*ldc+n]) {
-			t.Fatalf("%s m=%d n=%d k=%d: row %d differs from ozaki.CPU", be.Name(), m, n, k, i)
+			return fmt.Errorf("%s m=%d n=%d k=%d: row %d differs from ozaki.CPU", be.Name(), m, n, k, i)
 		}
 	}
+	return nil
 }
 
 // T1: MatMul == CPU{} bit for bit, for m, n, k not multiples of 8.
@@ -105,7 +120,7 @@ func TestT1Differential(t *testing.T) {
 	r := rand.New(rand.NewSource(1))
 	small := []int{1, 7, 8, 9, 31, 33, 65}
 	ks := []int{1, 7, 8, 1023, 1024, 1025}
-	run := func(be matmuler) {
+	run := func(t *testing.T, be matmuler) {
 		for _, m := range small {
 			for _, n := range small {
 				for _, k := range ks {
@@ -120,10 +135,10 @@ func TestT1Differential(t *testing.T) {
 			diff(t, be, r, mn, mn, MaxK)
 		}
 	}
-	t.Run("model", func(t *testing.T) { run(Model{Kc: KC}) })
+	t.Run("model", func(t *testing.T) { run(t, Model{Kc: KC}) })
 	t.Run("gpu", func(t *testing.T) {
 		for _, b := range gpuKernels(t, KC, true) {
-			t.Run(b.Name(), func(t *testing.T) { run(b) })
+			t.Run(b.Name(), func(t *testing.T) { run(t, b) })
 		}
 	})
 }
@@ -221,8 +236,8 @@ func TestT3SelfProbeRefusesBrokenKernel(t *testing.T) {
 			b.Close()
 			t.Fatalf("kind %d: Open accepted a kernel with chunk 1032", k)
 		}
-		if !errors.Is(err, ErrInexact) {
-			t.Fatalf("kind %d: error %v does not wrap ErrInexact", k, err)
+		if !errors.Is(err, ErrInexact) || !errors.Is(err, ozaki.ErrBackend) {
+			t.Fatalf("kind %d: error %v does not wrap both ErrInexact and ozaki.ErrBackend", k, err)
 		}
 	}
 }
@@ -294,10 +309,14 @@ func TestT4GemmEqualsCPU(t *testing.T) {
 			}
 		}
 	}
-	t.Run("model", func(t *testing.T) { run(t, Model{Kc: KC}, cases[:3]) })
+	// k = 140000 is above MaxK: ozaki.Gemm cuts K into chunks of
+	// Lambda/rho^2 = 133144 for an odd modulus (rho = 127), and the backend
+	// must take them.
+	bigK := [3]int{2, 2, 140000}
+	t.Run("model", func(t *testing.T) { run(t, Model{Kc: KC}, append(cases[:3:3], bigK)) })
 	t.Run("gpu", func(t *testing.T) {
 		for _, b := range gpuKernels(t, KC, true) {
-			t.Run(b.Name(), func(t *testing.T) { run(t, b, append(cases, [3]int{130, 97, 300})) })
+			t.Run(b.Name(), func(t *testing.T) { run(t, b, append(cases[:4:4], bigK, [3]int{130, 97, 300})) })
 		}
 	})
 }
@@ -344,30 +363,45 @@ func TestGemmErrorBound(t *testing.T) {
 	t.Run("gpu", func(t *testing.T) { run(t, gpuOrSkip(t)) })
 }
 
-func TestMatMulRefusesBadArguments(t *testing.T) {
-	mk := func(t *testing.T) *Backend { return gpuOrSkip(t) }
-	b := mk(t)
+// expectRefusals checks that be refuses every malformed call. It runs on the
+// model on every OS and on the GPU backend, so the validation shared by both
+// (validate.go) is tested everywhere.
+func expectRefusals(t *testing.T, be matmuler) {
+	t.Helper()
 	ok16 := make([]int16, 64)
 	c := make([]int32, 64)
+	neg := make([]int16, MaxK+1) // every residue -128: k*2^14 = 2^31 at k = MaxK+1
+	for i := range neg {
+		neg[i] = -128
+	}
+	big127 := make([]int16, lambda/(127*127)+1) // k = 133145, residues 127
+	for i := range big127 {
+		big127[i] = 127
+	}
 	cases := []struct {
 		name string
 		call func() error
 	}{
-		{"negative", func() error { return b.MatMul(-1, 1, 1, ok16, 1, ok16, 1, c, 1) }},
-		{"k too large", func() error { return b.MatMul(1, 1, MaxK+1, ok16, MaxK+1, ok16, MaxK+1, c, 1) }},
-		{"short ld", func() error { return b.MatMul(1, 1, 4, ok16, 3, ok16, 4, c, 1) }},
-		{"short a", func() error { return b.MatMul(9, 1, 8, ok16, 8, ok16, 8, c, 1) }},
-		{"short bt", func() error { return b.MatMul(1, 9, 8, ok16, 8, ok16, 8, c, 9) }},
-		{"short c", func() error { return b.MatMul(9, 9, 1, ok16, 1, ok16, 1, c[:10], 9) }},
-		{"entry 128", func() error { x := []int16{128}; return b.MatMul(1, 1, 1, x, 1, ok16, 1, c, 1) }},
-		{"entry -129", func() error { x := []int16{-129}; return b.MatMul(1, 1, 1, ok16, 1, x, 1, c, 1) }},
-		{"entry 32767", func() error { x := []int16{32767}; return b.MatMul(1, 1, 1, x, 1, ok16, 1, c, 1) }},
+		{"negative m", func() error { return be.MatMul(-1, 1, 1, ok16, 1, ok16, 1, c, 1) }},
+		{"negative n", func() error { return be.MatMul(1, -1, 1, ok16, 1, ok16, 1, c, 1) }},
+		{"negative k", func() error { return be.MatMul(1, 1, -1, ok16, 1, ok16, 1, c, 1) }},
+		{"short lda", func() error { return be.MatMul(1, 1, 4, ok16, 3, ok16, 4, c, 1) }},
+		{"short ldb", func() error { return be.MatMul(1, 1, 4, ok16, 4, ok16, 3, c, 1) }},
+		{"short ldc", func() error { return be.MatMul(1, 3, 1, ok16, 1, ok16, 1, c, 2) }},
+		{"zero ldc", func() error { return be.MatMul(2, 1, 1, ok16, 1, ok16, 1, c, 0) }},
+		{"short a", func() error { return be.MatMul(9, 1, 8, ok16, 8, ok16, 8, c, 1) }},
+		{"short bt", func() error { return be.MatMul(1, 9, 8, ok16, 8, ok16, 8, c, 9) }},
+		{"short c", func() error { return be.MatMul(9, 9, 1, ok16, 1, ok16, 1, c[:10], 9) }},
+		{"span overflows an int", func() error { return be.MatMul(math.MaxInt/2, 1, 4, ok16, 8, ok16, 4, c, 1) }},
+		{"entry 128 in a", func() error { x := []int16{128}; return be.MatMul(1, 1, 1, x, 1, ok16, 1, c, 1) }},
+		{"entry -129 in bt", func() error { x := []int16{-129}; return be.MatMul(1, 1, 1, ok16, 1, x, 1, c, 1) }},
+		{"entry 32767", func() error { x := []int16{32767}; return be.MatMul(1, 1, 1, x, 1, ok16, 1, c, 1) }},
+		{"entry -32768", func() error { x := []int16{-32768}; return be.MatMul(1, 1, 1, ok16, 1, x, 1, c, 1) }},
+		{"sum above int32 at k = MaxK+1", func() error { return be.MatMul(1, 1, MaxK+1, neg, MaxK+1, neg, MaxK+1, c, 1) }},
+		{"sum above int32 with residues 127", func() error {
+			return be.MatMul(1, 1, len(big127), big127, len(big127), big127, len(big127), c, 1)
+		}},
 	}
-	big := make([]int16, MaxK+1)
-	cases = append(cases, struct {
-		name string
-		call func() error
-	}{"k just above MaxK", func() error { return b.MatMul(1, 1, MaxK+1, big, MaxK+1, big, MaxK+1, c, 1) }})
 	for _, tc := range cases {
 		// A panic after a removed check is reported as a failure of THIS
 		// assertion, not as a crash of the suite.
@@ -382,7 +416,126 @@ func TestMatMulRefusesBadArguments(t *testing.T) {
 			}
 		}()
 	}
-	// k = 0 and empty C are valid, and k = 0 launches no kernel.
+	// What is valid: empty problems, k = 0 (the result is zero), and the whole
+	// of [-128, 127].
+	for i := range c {
+		c[i] = 7
+	}
+	if err := be.MatMul(2, 3, 0, nil, 0, nil, 0, c, 3); err != nil || c[0] != 0 || c[5] != 0 || c[6] != 7 {
+		t.Fatalf("k=0: %v %v", err, c[:7])
+	}
+	if err := be.MatMul(0, 3, 4, nil, 4, ok16, 4, c, 3); err != nil {
+		t.Fatal(err)
+	}
+	if err := be.MatMul(3, 0, 4, ok16, 4, nil, 4, c, 3); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestMatMulRefusesBadArguments(t *testing.T) {
+	t.Run("model", func(t *testing.T) { expectRefusals(t, Model{Kc: KC}) })
+	t.Run("gpu", func(t *testing.T) {
+		for _, b := range gpuKernels(t, KC, true) {
+			t.Run(b.Name(), func(t *testing.T) { expectRefusals(t, b) })
+		}
+	})
+}
+
+// The bound the contract states, k * rho_a * rho_b <= Lambda, with rho = 127:
+// ozaki.Gemm cuts K at 133144 for an odd modulus, and MatMul must take it.
+func TestLargeKWithSmallResidues(t *testing.T) {
+	const kOK = lambda / (127 * 127) // 133144
+	run := func(t *testing.T, be matmuler) {
+		const m, n = 3, 2
+		a, bt := make([]int16, m*kOK), make([]int16, n*kOK)
+		for i := range a {
+			a[i] = 127
+			if i/kOK == 1 {
+				a[i] = -127
+			}
+		}
+		for i := range bt {
+			bt[i] = 127
+			if i/kOK == 1 {
+				bt[i] = -127
+			}
+		}
+		c := make([]int32, m*n)
+		if err := be.MatMul(m, n, kOK, a, kOK, bt, kOK, c, n); err != nil {
+			t.Fatal(err)
+		}
+		const mag = kOK * 127 * 127
+		for i := 0; i < m; i++ {
+			for j := 0; j < n; j++ {
+				want := int32(mag)
+				if (i == 1) != (j == 1) {
+					want = -mag
+				}
+				if c[i*n+j] != want {
+					t.Fatalf("%s: c[%d][%d] = %d, want %d", be.Name(), i, j, c[i*n+j], want)
+				}
+			}
+		}
+	}
+	t.Run("model", func(t *testing.T) { run(t, Model{Kc: KC}) })
+	t.Run("gpu", func(t *testing.T) {
+		for _, b := range gpuKernels(t, KC, true) {
+			t.Run(b.Name(), func(t *testing.T) { run(t, b) })
+		}
+	})
+}
+
+func TestCheckSum(t *testing.T) {
+	for _, tc := range []struct {
+		k        int64 // int64: 1<<40 and lambda+1 do not fit an int on a 32-bit platform
+		maxA, mb int32
+		ok       bool
+	}{
+		{MaxK, 128, 128, true},
+		{MaxK + 1, 128, 128, false},
+		{lambda / (127 * 127), 127, 127, true},
+		{lambda/(127*127) + 1, 127, 127, false},
+		{1 << 40, 0, 128, true}, // an all-zero operand cannot overflow
+		{1 << 40, 128, 0, true},
+		{1 << 40, 1, 1, false},
+		{lambda, 1, 1, true},
+		{lambda + 1, 1, 1, false},
+	} {
+		if int64(int(tc.k)) != tc.k {
+			continue // a k that is not an int cannot be passed
+		}
+		if err := checkSum(int(tc.k), tc.maxA, tc.mb); (err == nil) != tc.ok {
+			t.Errorf("checkSum(%d, %d, %d) = %v, want ok=%v", tc.k, tc.maxA, tc.mb, err, tc.ok)
+		}
+	}
+}
+
+func TestScan(t *testing.T) {
+	for _, tc := range []struct {
+		src  []int16
+		want int32
+		ok   bool
+	}{
+		{[]int16{0, 0}, 0, true},
+		{[]int16{3, -5}, 5, true},
+		{[]int16{127, 3}, 127, true},
+		{[]int16{-128, 3}, 128, true},
+		{[]int16{128}, 0, false},
+		{[]int16{-129}, 0, false},
+		{[]int16{-32768}, 0, false},
+	} {
+		got, err := scan(tc.src, len(tc.src), 1, len(tc.src))
+		if (err == nil) != tc.ok || (tc.ok && got != tc.want) {
+			t.Errorf("scan(%v) = %d, %v, want %d ok=%v", tc.src, got, err, tc.want, tc.ok)
+		}
+	}
+}
+
+func TestMatMulLifecycle(t *testing.T) {
+	b := gpuOrSkip(t)
+	ok16 := make([]int16, 64)
+	c := make([]int32, 64)
+	// k = 0 launches no kernel.
 	for i := range c {
 		c[i] = 7
 	}
@@ -411,6 +564,9 @@ func TestMatMulRefusesBadArguments(t *testing.T) {
 		t.Fatalf("a closed backend: %v", err)
 	}
 	b.Close() // twice is harmless
+	if b.Device() == "" {
+		t.Fatal("Device is empty after Close")
+	}
 }
 
 func TestModelRefusesAChunkBelowOne(t *testing.T) {

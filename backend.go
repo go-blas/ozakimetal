@@ -1,9 +1,11 @@
 // Package ozakimetal is a Metal GPU backend for the Ozaki scheme II DGEMM
 // emulation of github.com/go-blas/blas/ozaki.
 //
-// *Backend satisfies ozaki.Backend structurally (this package does not import
-// go-blas/blas outside its tests): an exact small-integer GEMM on 8-bit
-// residues, run on the SIMD-group matrix unit of an Apple GPU.
+// *Backend satisfies ozaki.Backend structurally (the package imports
+// go-blas/blas/ozaki only, in probe.go, for the ErrBackend sentinel its
+// refusal of an inexact device wraps): an
+// exact small-integer GEMM on 8-bit residues, run on the SIMD-group matrix
+// unit of an Apple GPU.
 //
 // # Exactness
 //
@@ -52,12 +54,17 @@ var (
 	ErrUnsupported = metal.ErrUnsupported
 	// ErrNoMatrixUnit: the GPU does not compile a SIMD-group matrix kernel.
 	ErrNoMatrixUnit = errors.New("ozakimetal: the GPU has no SIMD-group matrix support")
-	// ErrInexact: the self-probe found a kernel that is not exact.
+	// ErrInexact: the self-probe found a kernel that is not exact. The error
+	// Open returns for it also wraps ozaki.ErrBackend: a device that breaks the
+	// contract is refused, never used.
 	ErrInexact = errors.New("ozakimetal: the kernel is not exact")
 )
 
-// MaxK is the largest inner dimension MatMul accepts: MaxK * 2^14 <= 2^31-1,
-// the largest sum an int32 holds, with every residue at full magnitude.
+// MaxK is the largest inner dimension that is exact for operands of any
+// magnitude: MaxK * 2^14 <= 2^31-1, the largest sum an int32 holds, with every
+// residue at -128. MatMul accepts a larger k when the operands are smaller:
+// it refuses only when k * max|a| * max|bt| exceeds 2^31-1 (ozaki.Gemm's K
+// chunks for an odd modulus, whose residues stop at 127, are 133144 long).
 const MaxK = (1<<31 - 1) >> 14 // 131071
 
 const (
@@ -79,6 +86,7 @@ type Stats struct {
 type Backend struct {
 	mu      sync.Mutex
 	dev     *metal.Device
+	devName string
 	lib     *metal.Library
 	pipe    *metal.Pipeline
 	half    bool
@@ -152,7 +160,7 @@ func build(dev *metal.Device, kc int, half, probe bool) (*Backend, error) {
 		lib.Close()
 		return nil, fmt.Errorf("%w: building the %s pipeline: %v", ErrNoMatrixUnit, typ, err)
 	}
-	b := &Backend{dev: dev, lib: lib, pipe: pipe, half: half, kc: kc, newBuffer: dev.NewBuffer, run: dev.Run}
+	b := &Backend{dev: dev, devName: dev.Name(), lib: lib, pipe: pipe, half: half, kc: kc, newBuffer: dev.NewBuffer, run: dev.Run}
 	if probe {
 		if err := b.selfProbe(); err != nil {
 			b.releaseBuffers()
@@ -160,56 +168,9 @@ func build(dev *metal.Device, kc int, half, probe bool) (*Backend, error) {
 			lib.Close()
 			return nil, fmt.Errorf("%s kernel: %w", typ, err)
 		}
+		b.stats = Stats{} // the probe's calls are not the caller's
 	}
 	return b, nil
-}
-
-// selfProbe is T3: the Lambda-lying pattern, on the kernel itself.
-func (b *Backend) selfProbe() error {
-	const m, n = blockDim + 1, blockDim + 1 // more than one block, ragged
-	for _, k := range []int{KC + 1, 4 * KC} {
-		a, bt := lyingPattern(m, n, k)
-		c := make([]int32, m*n)
-		if err := b.MatMul(m, n, k, a, k, bt, k, c, n); err != nil {
-			return err
-		}
-		want := wantLying(k)
-		for i, v := range c {
-			if v != want {
-				return fmt.Errorf("%w: k=%d entry %d is %d, exact value %d", ErrInexact, k, i, v, want)
-			}
-		}
-	}
-	return nil
-}
-
-// lyingPattern builds the T2 operands: the first min(k,1024) products are
-// (-128)*(-128) = +2^14 and, when k > 1024, the next one is 1*1 and the rest
-// (if any) are +2^14 again. So the exact sum for k = 1025 is 2^24+1, which a
-// float32 accumulator that has absorbed all 1025 terms rounds to 2^24.
-func lyingPattern(m, n, k int) (a, bt []int16) {
-	a, bt = make([]int16, m*k), make([]int16, n*k)
-	row := make([]int16, k)
-	for h := range row {
-		row[h] = -128
-	}
-	if k > KC {
-		row[KC] = 1
-	}
-	for i := 0; i < m; i++ {
-		copy(a[i*k:], row)
-	}
-	for j := 0; j < n; j++ {
-		copy(bt[j*k:], row)
-	}
-	return a, bt
-}
-
-func wantLying(k int) int32 {
-	if k > KC {
-		return int32((k-1)*(1<<14) + 1)
-	}
-	return int32(k * (1 << 14))
 }
 
 // Name implements ozaki.Backend.
@@ -230,8 +191,8 @@ func (*Backend) InputBits() int { return 8 }
 // fallback kernel).
 func (b *Backend) Half() bool { return b.half }
 
-// Device is the name of the GPU.
-func (b *Backend) Device() string { return b.dev.Name() }
+// Device is the name of the GPU; it stays available after Close.
+func (b *Backend) Device() string { return b.devName }
 
 // Stats returns the time accumulated by MatMul since Open or ResetStats.
 func (b *Backend) Stats() Stats {
@@ -306,32 +267,15 @@ type params struct{ Kp, Np, BlocksN, Blocks uint32 }
 //
 //	c[i*ldc+j] = sum over 0 <= h < k of a[i*lda+h] * bt[j*ldb+h]
 //
-// exactly, for entries of a and bt in [-128, 127] and k <= MaxK; anything else
-// is an error (the scheme guarantees both).
+// exactly, for entries of a and bt in [-128, 127] whose sum k * max|a| *
+// max|bt| fits an int32 (always so for k <= MaxK, and for the k that
+// ozaki.Gemm picks); anything else is an error.
 func (b *Backend) MatMul(m, n, k int, a []int16, lda int, bt []int16, ldb int, c []int32, ldc int) error {
-	if m < 0 || n < 0 || k < 0 {
-		return fmt.Errorf("ozakimetal: negative dimension m=%d n=%d k=%d", m, n, k)
-	}
-	if k > MaxK {
-		return fmt.Errorf("ozakimetal: k=%d exceeds %d, the int32 accumulator would overflow", k, MaxK)
+	if err := checkArgs(m, n, k, a, lda, bt, ldb, c, ldc); err != nil {
+		return err
 	}
 	if m == 0 || n == 0 {
 		return nil
-	}
-	if lda < k || ldb < k || ldc < n {
-		return fmt.Errorf("ozakimetal: leading dimensions lda=%d ldb=%d ldc=%d for k=%d n=%d", lda, ldb, ldc, k, n)
-	}
-	for _, o := range []struct {
-		rows, ld, have int
-		name           string
-	}{{m, lda, len(a), "a"}, {n, ldb, len(bt), "bt"}} {
-		need, ok := span(o.rows, k, o.ld)
-		if !ok || need > o.have {
-			return fmt.Errorf("ozakimetal: %s has length %d, needs %d", o.name, o.have, need)
-		}
-	}
-	if need, ok := span(m, n, ldc); !ok || need > len(c) {
-		return fmt.Errorf("ozakimetal: c has length %d, needs %d", len(c), need)
 	}
 	if k == 0 {
 		for i := 0; i < m; i++ {
@@ -359,7 +303,12 @@ func (b *Backend) MatMul(m, n, k int, a []int16, lda int, bt []int16, ldb int, c
 	}
 
 	t0 := time.Now()
-	if err := errors.Join(b.pack(b.a, a, lda, m, k, mp, kp), b.pack(b.b, bt, ldb, n, k, np, kp)); err != nil {
+	ma, errA := b.pack(b.a, a, lda, m, k, mp, kp)
+	mb, errB := b.pack(b.b, bt, ldb, n, k, np, kp)
+	if err := errors.Join(errA, errB); err != nil {
+		return err
+	}
+	if err := checkSum(k, ma, mb); err != nil {
 		return err
 	}
 	t1 := time.Now()
@@ -392,55 +341,49 @@ func (b *Backend) MatMul(m, n, k int, a []int16, lda int, bt []int16, ldb int, c
 
 // pack converts rows x k int16 residues to half or float in buf, row length
 // kp, zero-filling the k..kp tail of every row and the rows..rowsPadded rows.
-func (b *Backend) pack(buf *metal.Buffer, src []int16, ld, rows, k, rowsPadded, kp int) error {
+// It returns the largest magnitude among the entries, or an error if one lies
+// outside [-128, 127].
+func (b *Backend) pack(buf *metal.Buffer, src []int16, ld, rows, k, rowsPadded, kp int) (int32, error) {
 	raw := buf.Bytes()
-	var bad uint32
 	var mu sync.Mutex
+	var lo16, hi16 int16
+	merge := func(lo, hi int16) {
+		mu.Lock()
+		lo16, hi16 = min(lo16, lo), max(hi16, hi)
+		mu.Unlock()
+	}
 	if b.half {
 		dst := unsafe.Slice((*uint16)(unsafe.Pointer(&raw[0])), rowsPadded*kp)
 		parallelRows(rows, rows*kp, func(lo, hi int) {
-			var acc uint16
+			var l, h16 int16
 			for i := lo; i < hi; i++ {
 				row, out := src[i*ld:i*ld+k], dst[i*kp:i*kp+kp]
 				for h, x := range row {
-					u := uint16(x + 128)
-					acc |= u >> 8
-					out[h] = halfTab[u&255]
+					l, h16 = min(l, x), max(h16, x)
+					out[h] = halfTab[uint16(x+128)&255]
 				}
 				clear(out[k:])
 			}
-			if acc != 0 {
-				mu.Lock()
-				bad = 1
-				mu.Unlock()
-			}
+			merge(l, h16)
 		})
 		clear(dst[rows*kp:])
 	} else {
 		dst := unsafe.Slice((*uint32)(unsafe.Pointer(&raw[0])), rowsPadded*kp)
 		parallelRows(rows, rows*kp, func(lo, hi int) {
-			var acc uint16
+			var l, h16 int16
 			for i := lo; i < hi; i++ {
 				row, out := src[i*ld:i*ld+k], dst[i*kp:i*kp+kp]
 				for h, x := range row {
-					u := uint16(x + 128)
-					acc |= u >> 8
-					out[h] = floatTab[u&255]
+					l, h16 = min(l, x), max(h16, x)
+					out[h] = floatTab[uint16(x+128)&255]
 				}
 				clear(out[k:])
 			}
-			if acc != 0 {
-				mu.Lock()
-				bad = 1
-				mu.Unlock()
-			}
+			merge(l, h16)
 		})
 		clear(dst[rows*kp:])
 	}
-	if bad != 0 {
-		return errors.New("ozakimetal: an operand entry is outside [-128, 127]")
-	}
-	return nil
+	return rangeOf(lo16, hi16)
 }
 
 // parallelRows runs fn over [0, rows) split across the available processors

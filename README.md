@@ -19,8 +19,11 @@ and an accumulator bound `Lambda() = 2^31-1`. The GPU multiplies in float
 (simdgroup 8x8 matrices) and is exact only while a float accumulator stays
 below 2^24. So the K loop is cut in chunks of `KC = 1024` terms (at most
 1024 * 2^14 = 2^24); after each chunk the float tile is converted to int32 and
-added to an int32 accumulator. `K` is limited to `MaxK` = 131071, so the int32
-sum cannot overflow.
+added to an int32 accumulator. The int32 sum cannot overflow because `MatMul`
+refuses a call whose `k * max|a| * max|bt|` exceeds 2^31-1 (it reads every
+entry anyway when packing). `MaxK` = 131071 is the largest `k` that is always
+accepted (residues at -128); `ozaki.Gemm` cuts K at 133144 for an odd modulus
+(residues up to 127), and those chunks are accepted too.
 
 Two kernels: a half-input kernel (operands packed as half, exact for
 [-128, 127]) and a float-input fallback. `Open` tries half first.
@@ -31,20 +34,46 @@ Two kernels: a half-input kernel (operands packed as half, exact for
 * T2 the chunk is the proof obligation: `Model{Kc: 1024}` and the GPU kernel
   built with 1024 are exact on the worst case; the same with a chunk of 1032
   (2^24 + 1 is not a float32) fails, on the model and on the GPU.
-* T3 `Open` runs a self-probe (33x33, k = KC+1 and 4*KC, a pattern that tells
-  the 1024-chunk arithmetic from a wider one) and refuses a kernel that lies
-  with `ErrInexact`.
-* T4 `ozaki.Gemm` on the backend equals `ozaki.Gemm` on the CPU, and meets the
+* T3 `Open` runs a self-probe, eight repetitions of four cases: the
+  Lambda-lying pattern (33x33, k = KC+1 and 4*KC) and two random problems
+  (33x33 and 40x37, k above one and two chunks, with -128 and 127 over-
+  represented, fresh operands each repetition) checked against plain integer
+  arithmetic. It catches a wider chunk, products rounded in half precision, a
+  stale or foreign tile read, and a device that is wrong only some of the time.
+  A kernel that fails it is refused: `Open` returns an error that wraps both
+  `ErrInexact` and `ozaki.ErrBackend`. The probe is plain Go over a `MatMul`
+  function, so it is tested on models of each failure on every OS.
+* T4 `ozaki.Gemm` on the backend equals `ozaki.Gemm` on the CPU (including
+  k = 140000, which `ozaki` cuts into chunks above `MaxK`), and meets the
   package's error bound against a `math/big` oracle.
-* Every refusal guard has a test; the suite was swept with `mutsweep`.
+* The argument checks (`validate.go`) are shared by `Backend` and `Model` and
+  tested on every OS; each refusal guard has a test, swept with `mutsweep`.
 
 `Model` is the same arithmetic in pure Go with a `Kc` parameter and runs on
-every OS, so Linux and Windows CI exercise T1/T2 on the model. GPU tests skip,
-with the reason, when there is no device or no matrix unit (hosted runners);
-`OZAKIMETAL_REQUIRE_GPU=1` turns the skip into a failure.
+every OS, so Linux and Windows CI exercise T1/T2 and the validation on the
+model. GPU tests skip, with the reason, when there is no device, no matrix unit
+or the probe refuses the device (hosted runners); `OZAKIMETAL_REQUIRE_GPU=1`
+turns the skip into a failure.
 
-`Open` does not wrap `ozaki.ErrBackend`: this package imports go-blas/blas in
-tests only. `ozaki.Gemm` wraps `MatMul` errors in `ErrBackend` itself.
+## Verified devices
+
+* **Apple M4 Max**: the full suite passes, many times, including under `-race`.
+  No other device has been verified.
+* **GitHub's hosted macOS runner ("Apple Paravirtual device")**: an earlier
+  head of this branch returned wrong results there, intermittently (a 33x33
+  probe read tile 0 as 0 instead of 2^24, i.e. a threadgroup-memory write not
+  visible to another lane; a 130x97 `ozaki.Gemm` differed from the CPU). The
+  cause was not reproduced on the M4 Max. An earlier commit replaced the
+  SIMD-group barriers by threadgroup barriers and let every thread reach them;
+  that change is not shown to fix anything (the M4 Max passes with and without
+  it), so it is not claimed as a fix. What this package guarantees instead is
+  that a device whose results are inexact is refused by `Open` when the probe
+  sees it (it never returns a wrong result by design, but a probe is a sample:
+  a device that is wrong rarely may pass it). The macOS CI lane runs the GPU
+  tests 50 times so that an intermittent failure shows.
+* The kernel assumes a SIMD-group width of 32 (`go-macos/metal` does not expose
+  `threadExecutionWidth`); a device with another width produces wrong blocks,
+  which the probe refuses.
 
 ## Benchmark
 

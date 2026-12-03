@@ -10,6 +10,9 @@ import (
 // to int32 and added to an int32 sum. It satisfies ozaki.Backend (Lambda
 // 2^31-1, 8-bit inputs).
 //
+// MatMul validates its arguments exactly as Backend.MatMul does (the same
+// functions), so the refusals are tested on every OS.
+//
 // Kc = KC (1024) is exact for residues in [-128, 127]. A larger Kc is not:
 // 1024 products of 2^14 followed by a product of 1 sum to 2^24+1, which
 // float32 cannot hold. Model{Kc: 1032} is the model of the kernel built with a
@@ -31,6 +34,20 @@ func (md Model) MatMul(m, n, k int, a []int16, lda int, bt []int16, ldb int, c [
 		return errors.New("ozakimetal: Model.Kc must be at least 1")
 	}
 	kc := max(1, md.Kc) // the guard above makes this a no-op; it keeps a mutated guard from looping forever
+	if err := checkArgs(m, n, k, a, lda, bt, ldb, c, ldc); err != nil {
+		return err
+	}
+	if m == 0 || n == 0 {
+		return nil
+	}
+	ma, errA := scan(a, lda, m, k)
+	mb, errB := scan(bt, ldb, n, k)
+	if err := errors.Join(errA, errB); err != nil {
+		return err
+	}
+	if err := checkSum(k, ma, mb); err != nil {
+		return err
+	}
 	for i := 0; i < m; i++ {
 		ar := a[i*lda : i*lda+k]
 		for j := 0; j < n; j++ {
