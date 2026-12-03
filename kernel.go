@@ -36,8 +36,11 @@ kernel void mm(device const TYPE *A [[buffer(0)]], device const TYPE *Bt [[buffe
                uint lane [[thread_index_in_simdgroup]],
                uint sgi [[simdgroup_index_in_threadgroup]]) {
     threadgroup float scr[32][64];
+    // Every thread of the threadgroup reaches every barrier below, so the
+    // SIMD-groups past the last block run on block 0 and do not store.
     uint sg = tid / 32;
-    if (sg >= p.blocks) return;          // uniform per SIMD-group
+    bool live = sg < p.blocks;
+    if (!live) sg = 0;
     uint bi = sg / p.blocksN, bj = sg % p.blocksN;
     int iacc[16][2];
     for (uint t = 0; t < 16; t++) { iacc[t][0] = 0; iacc[t][1] = 0; }
@@ -55,12 +58,13 @@ kernel void mm(device const TYPE *A [[buffer(0)]], device const TYPE *Bt [[buffe
         }
         for (uint t = 0; t < 16; t++) {
             simdgroup_store(acc[t], scr[sgi], 8);
-            simdgroup_barrier(mem_flags::mem_threadgroup);
+            threadgroup_barrier(mem_flags::mem_threadgroup);
             iacc[t][0] += int(scr[sgi][lane * 2]);
             iacc[t][1] += int(scr[sgi][lane * 2 + 1]);
-            simdgroup_barrier(mem_flags::mem_threadgroup);
+            threadgroup_barrier(mem_flags::mem_threadgroup);
         }
     }
+    if (!live) return;
     for (uint t = 0; t < 16; t++) {
         for (uint e = 0; e < 2; e++) {
             uint idx = lane * 2 + e;
