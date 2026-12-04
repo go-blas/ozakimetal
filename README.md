@@ -71,9 +71,13 @@ turns the skip into a failure.
   sees it (it never returns a wrong result by design, but a probe is a sample:
   a device that is wrong rarely may pass it). The macOS CI lane runs the GPU
   tests 50 times so that an intermittent failure shows.
-* The kernel assumes a SIMD-group width of 32 (`go-macos/metal` does not expose
-  `threadExecutionWidth`); a device with another width produces wrong blocks,
-  which the probe refuses.
+* The kernel is written for a SIMD-group width of 32. `go-macos/metal` (v0.8.0,
+  the latest release) does not expose the pipeline's `threadExecutionWidth`, so
+  `Open` measures the width with a one-thread kernel that writes the MSL builtin
+  `threads_per_simdgroup`, and refuses any device whose width is not 32 (or
+  whose width cannot be measured) with an error wrapping `ozaki.ErrBackend`.
+  The width is a software seam, so the refusal is tested off-GPU. Measured on
+  the Apple M4 Max: 32.
 
 ## Benchmark
 
