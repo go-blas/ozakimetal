@@ -1,0 +1,208 @@
+=== RUN   TestT1Differential
+=== RUN   TestT1Differential/model
+=== RUN   TestT1Differential/gpu
+    backend_test.go:140: GPU Apple M4 Max, kernel metal-simdgroup-half
+=== RUN   TestT1Differential/gpu/metal-simdgroup-half
+=== RUN   TestT1Differential/gpu/metal-simdgroup-float
+--- PASS: TestT1Differential (0.95s)
+    --- PASS: TestT1Differential/model (0.17s)
+    --- PASS: TestT1Differential/gpu (0.78s)
+        --- PASS: TestT1Differential/gpu/metal-simdgroup-half (0.20s)
+        --- PASS: TestT1Differential/gpu/metal-simdgroup-float (0.29s)
+=== RUN   TestT2LambdaLying
+=== RUN   TestT2LambdaLying/model-kc1024-exact
+=== RUN   TestT2LambdaLying/model-kc1032-fails
+=== RUN   TestT2LambdaLying/gpu-kc1024-exact
+    backend_test.go:211: GPU Apple M4 Max, kernel metal-simdgroup-half
+=== RUN   TestT2LambdaLying/gpu-kc1032-fails
+    backend_test.go:220: GPU Apple M4 Max, kernel metal-simdgroup-half
+    backend_test.go:225: metal-simdgroup-half with chunk 1032: 16777216 instead of 16777217, as it must
+    backend_test.go:225: metal-simdgroup-float with chunk 1032: 16777216 instead of 16777217, as it must
+--- PASS: TestT2LambdaLying (0.29s)
+    --- PASS: TestT2LambdaLying/model-kc1024-exact (0.01s)
+    --- PASS: TestT2LambdaLying/model-kc1032-fails (0.00s)
+    --- PASS: TestT2LambdaLying/gpu-kc1024-exact (0.23s)
+    --- PASS: TestT2LambdaLying/gpu-kc1032-fails (0.06s)
+=== RUN   TestT3SelfProbeRefusesBrokenKernel
+    backend_test.go:232: GPU Apple M4 Max, kernel metal-simdgroup-half
+--- PASS: TestT3SelfProbeRefusesBrokenKernel (0.07s)
+=== RUN   TestProbePatternDistinguishesTheModels
+--- PASS: TestProbePatternDistinguishesTheModels (0.00s)
+=== RUN   TestOpenOffDarwin
+--- PASS: TestOpenOffDarwin (0.05s)
+=== RUN   TestT4GemmEqualsCPU
+=== RUN   TestT4GemmEqualsCPU/model
+=== RUN   TestT4GemmEqualsCPU/gpu
+    backend_test.go:318: GPU Apple M4 Max, kernel metal-simdgroup-half
+=== RUN   TestT4GemmEqualsCPU/gpu/metal-simdgroup-half
+=== RUN   TestT4GemmEqualsCPU/gpu/metal-simdgroup-float
+--- PASS: TestT4GemmEqualsCPU (2.10s)
+    --- PASS: TestT4GemmEqualsCPU/model (0.21s)
+    --- PASS: TestT4GemmEqualsCPU/gpu (1.89s)
+        --- PASS: TestT4GemmEqualsCPU/gpu/metal-simdgroup-half (0.53s)
+        --- PASS: TestT4GemmEqualsCPU/gpu/metal-simdgroup-float (1.14s)
+=== RUN   TestGemmErrorBound
+=== RUN   TestGemmErrorBound/model
+=== RUN   TestGemmErrorBound/gpu
+    backend_test.go:363: GPU Apple M4 Max, kernel metal-simdgroup-half
+--- PASS: TestGemmErrorBound (0.10s)
+    --- PASS: TestGemmErrorBound/model (0.01s)
+    --- PASS: TestGemmErrorBound/gpu (0.08s)
+=== RUN   TestMatMulRefusesBadArguments
+=== RUN   TestMatMulRefusesBadArguments/model
+=== RUN   TestMatMulRefusesBadArguments/gpu
+    backend_test.go:438: GPU Apple M4 Max, kernel metal-simdgroup-half
+=== RUN   TestMatMulRefusesBadArguments/gpu/metal-simdgroup-half
+=== RUN   TestMatMulRefusesBadArguments/gpu/metal-simdgroup-float
+--- PASS: TestMatMulRefusesBadArguments (0.22s)
+    --- PASS: TestMatMulRefusesBadArguments/model (0.00s)
+    --- PASS: TestMatMulRefusesBadArguments/gpu (0.22s)
+        --- PASS: TestMatMulRefusesBadArguments/gpu/metal-simdgroup-half (0.00s)
+        --- PASS: TestMatMulRefusesBadArguments/gpu/metal-simdgroup-float (0.00s)
+=== RUN   TestLargeKWithSmallResidues
+=== RUN   TestLargeKWithSmallResidues/model
+=== RUN   TestLargeKWithSmallResidues/gpu
+    backend_test.go:482: GPU Apple M4 Max, kernel metal-simdgroup-half
+=== RUN   TestLargeKWithSmallResidues/gpu/metal-simdgroup-half
+=== RUN   TestLargeKWithSmallResidues/gpu/metal-simdgroup-float
+--- PASS: TestLargeKWithSmallResidues (0.30s)
+    --- PASS: TestLargeKWithSmallResidues/model (0.00s)
+    --- PASS: TestLargeKWithSmallResidues/gpu (0.30s)
+        --- PASS: TestLargeKWithSmallResidues/gpu/metal-simdgroup-half (0.02s)
+        --- PASS: TestLargeKWithSmallResidues/gpu/metal-simdgroup-float (0.06s)
+=== RUN   TestCheckSum
+--- PASS: TestCheckSum (0.00s)
+=== RUN   TestScan
+--- PASS: TestScan (0.00s)
+=== RUN   TestMatMulLifecycle
+    backend_test.go:535: GPU Apple M4 Max, kernel metal-simdgroup-half
+--- PASS: TestMatMulLifecycle (0.06s)
+=== RUN   TestModelRefusesAChunkBelowOne
+--- PASS: TestModelRefusesAChunkBelowOne (0.00s)
+=== RUN   TestHalfBitsRoundTrip
+--- PASS: TestHalfBitsRoundTrip (0.00s)
+=== RUN   TestSourceCarriesItsParameters
+--- PASS: TestSourceCarriesItsParameters (0.00s)
+=== RUN   TestEmptyProductIsAQuickReturn
+=== RUN   TestEmptyProductIsAQuickReturn/m=0
+=== RUN   TestEmptyProductIsAQuickReturn/n=0
+=== RUN   TestEmptyProductIsAQuickReturn/both
+--- PASS: TestEmptyProductIsAQuickReturn (0.00s)
+    --- PASS: TestEmptyProductIsAQuickReturn/m=0 (0.00s)
+    --- PASS: TestEmptyProductIsAQuickReturn/n=0 (0.00s)
+    --- PASS: TestEmptyProductIsAQuickReturn/both (0.00s)
+=== RUN   TestProbeAcceptsTheExactModel
+--- PASS: TestProbeAcceptsTheExactModel (0.09s)
+=== RUN   TestProbeRefusesAChunkOf1032
+--- PASS: TestProbeRefusesAChunkOf1032 (0.00s)
+=== RUN   TestProbeRefusesProductsRoundedInHalf
+--- PASS: TestProbeRefusesProductsRoundedInHalf (0.02s)
+=== RUN   TestProbeRefusesAnIntermittentFailure
+--- PASS: TestProbeRefusesAnIntermittentFailure (0.50s)
+=== RUN   TestProbeReportsAMatMulError
+--- PASS: TestProbeReportsAMatMulError (0.00s)
+=== RUN   TestProbeCoversTheShapesItClaims
+--- PASS: TestProbeCoversTheShapesItClaims (0.01s)
+=== RUN   TestExactMatMulIsTheCPUReference
+--- PASS: TestExactMatMulIsTheCPUReference (0.00s)
+=== RUN   TestConcurrentMatMul
+    probe_test.go:159: GPU Apple M4 Max, kernel metal-simdgroup-half
+--- PASS: TestConcurrentMatMul (0.08s)
+=== RUN   TestOpenReportsTheDeviceError
+--- PASS: TestOpenReportsTheDeviceError (0.00s)
+=== RUN   TestOpenReportsACompileFailureAsNoMatrixUnit
+    seams_test.go:33: GPU Apple M4 Max, kernel metal-simdgroup-half
+--- PASS: TestOpenReportsACompileFailureAsNoMatrixUnit (0.10s)
+=== RUN   TestOpenReportsAMissingEntryPointAsNoMatrixUnit
+    seams_test.go:42: GPU Apple M4 Max, kernel metal-simdgroup-half
+--- PASS: TestOpenReportsAMissingEntryPointAsNoMatrixUnit (0.07s)
+=== RUN   TestOpenFallsBackToTheFloatKernel
+    seams_test.go:52: GPU Apple M4 Max, kernel metal-simdgroup-half
+--- PASS: TestOpenFallsBackToTheFloatKernel (0.15s)
+=== RUN   TestNameFollowsTheKernel
+    seams_test.go:71: GPU Apple M4 Max, kernel metal-simdgroup-half
+--- PASS: TestNameFollowsTheKernel (0.06s)
+=== RUN   TestSelfProbeReportsAMatMulError
+    seams_test.go:86: GPU Apple M4 Max, kernel metal-simdgroup-half
+--- PASS: TestSelfProbeReportsAMatMulError (0.07s)
+=== RUN   TestBuffersAreSizedForTheKernelAndReused
+    seams_test.go:98: GPU Apple M4 Max, kernel metal-simdgroup-half
+--- PASS: TestBuffersAreSizedForTheKernelAndReused (0.08s)
+=== RUN   TestMatMulReportsAnAllocationFailure
+    seams_test.go:135: GPU Apple M4 Max, kernel metal-simdgroup-half
+--- PASS: TestMatMulReportsAnAllocationFailure (0.07s)
+=== RUN   TestMatMulReportsAKernelFailure
+    seams_test.go:165: GPU Apple M4 Max, kernel metal-simdgroup-half
+--- PASS: TestMatMulReportsAKernelFailure (0.07s)
+=== RUN   TestMatMulRefusesWhatDoesNotFitABuffer
+    seams_test.go:174: GPU Apple M4 Max, kernel metal-simdgroup-half
+--- PASS: TestMatMulRefusesWhatDoesNotFitABuffer (0.07s)
+=== RUN   TestSpan
+--- PASS: TestSpan (0.00s)
+=== RUN   TestParallelRowsSmallWorkRunsOnceInline
+--- PASS: TestParallelRowsSmallWorkRunsOnceInline (0.00s)
+=== RUN   TestParallelRowsCoversEveryRowOnce
+--- PASS: TestParallelRowsCoversEveryRowOnce (0.00s)
+=== RUN   TestCheckWidth
+--- PASS: TestCheckWidth (0.00s)
+=== RUN   TestRequireWidthThroughTheSeam
+=== RUN   TestRequireWidthThroughTheSeam/32
+=== RUN   TestRequireWidthThroughTheSeam/64
+=== RUN   TestRequireWidthThroughTheSeam/16
+=== RUN   TestRequireWidthThroughTheSeam/zero
+=== RUN   TestRequireWidthThroughTheSeam/unmeasurable
+=== RUN   TestRequireWidthThroughTheSeam/32_with_an_error
+--- PASS: TestRequireWidthThroughTheSeam (0.00s)
+    --- PASS: TestRequireWidthThroughTheSeam/32 (0.00s)
+    --- PASS: TestRequireWidthThroughTheSeam/64 (0.00s)
+    --- PASS: TestRequireWidthThroughTheSeam/16 (0.00s)
+    --- PASS: TestRequireWidthThroughTheSeam/zero (0.00s)
+    --- PASS: TestRequireWidthThroughTheSeam/unmeasurable (0.00s)
+    --- PASS: TestRequireWidthThroughTheSeam/32_with_an_error (0.00s)
+=== RUN   TestDeviceWidthReportsEveryFailedStep
+    width_test.go:71: GPU Apple M4 Max, kernel metal-simdgroup-half
+=== RUN   TestDeviceWidthReportsEveryFailedStep/compile
+=== RUN   TestDeviceWidthReportsEveryFailedStep/pipeline
+=== RUN   TestDeviceWidthReportsEveryFailedStep/buffer
+=== RUN   TestDeviceWidthReportsEveryFailedStep/run
+--- PASS: TestDeviceWidthReportsEveryFailedStep (0.07s)
+    --- PASS: TestDeviceWidthReportsEveryFailedStep/compile (0.00s)
+    --- PASS: TestDeviceWidthReportsEveryFailedStep/pipeline (0.00s)
+    --- PASS: TestDeviceWidthReportsEveryFailedStep/buffer (0.00s)
+    --- PASS: TestDeviceWidthReportsEveryFailedStep/run (0.00s)
+=== RUN   TestDeviceWidthAndOpenRefusal
+    width_test.go:111: GPU Apple M4 Max, kernel metal-simdgroup-half
+    width_test.go:117: GPU Apple M4 Max: SIMD-group width 32
+--- PASS: TestDeviceWidthAndOpenRefusal (0.07s)
+PASS
+ok  	github.com/go-blas/ozakimetal	6.176s
+=== RUN   TestAccelerateMultiplies
+--- PASS: TestAccelerateMultiplies (0.00s)
+=== RUN   TestAccelerateRefusesBadArguments
+--- PASS: TestAccelerateRefusesBadArguments (0.00s)
+=== RUN   TestOpenAccelerateReportsAMissingLibrary
+--- PASS: TestOpenAccelerateReportsAMissingLibrary (0.00s)
+=== RUN   TestLoadAverage
+--- PASS: TestLoadAverage (0.00s)
+=== RUN   TestTableOnTheModel
+--- PASS: TestTableOnTheModel (0.00s)
+=== RUN   TestTableReportsAGemmError
+--- PASS: TestTableReportsAGemmError (0.00s)
+=== RUN   TestIntsRefusesGarbage
+--- PASS: TestIntsRefusesGarbage (0.00s)
+=== RUN   TestRunRefusesUnderLoad
+--- PASS: TestRunRefusesUnderLoad (0.00s)
+=== RUN   TestRunWithoutAccelerate
+--- PASS: TestRunWithoutAccelerate (0.00s)
+=== RUN   TestRunReportsEachSetupFailure
+--- PASS: TestRunReportsEachSetupFailure (0.00s)
+=== RUN   TestSingleCoreSetsTheEnvironmentAndGOMAXPROCS
+--- PASS: TestSingleCoreSetsTheEnvironmentAndGOMAXPROCS (0.00s)
+=== RUN   TestRootCmdRefusesBadFlags
+--- PASS: TestRootCmdRefusesBadFlags (0.00s)
+=== RUN   TestTableReportsEveryFailurePoint
+--- PASS: TestTableReportsEveryFailurePoint (0.00s)
+=== RUN   TestRelDiffAndMedian
+--- PASS: TestRelDiffAndMedian (0.00s)
+PASS
+ok  	github.com/go-blas/ozakimetal/cmd/ozakibench	0.470s

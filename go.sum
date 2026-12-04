@@ -1,7 +1,7 @@
 github.com/ebitengine/purego v0.11.3 h1:OB+JLpdm7ioymhyA+6s5kbb/uOuYycAgL8NNTFc5MLg=
 github.com/ebitengine/purego v0.11.3/go.mod h1:DCHPP08djqhNSoTfImcnHYQRZmd0qhakvrozqaEYhGQ=
-github.com/go-blas/blas v0.7.0 h1:1nDRql30W9HZ0dqTqTPfOOkFwFAqHivqzjd9uztfC/M=
-github.com/go-blas/blas v0.7.0/go.mod h1:AQNrrsPRk8YfzcFIBxg9AWzROW3yk6QilDzy9l3fJDo=
+github.com/go-blas/blas v0.8.0 h1:FB/9OQQXv3EpizxCYQPcqtwRn6PMna/9E+OTe1SUTRo=
+github.com/go-blas/blas v0.8.0/go.mod h1:AQNrrsPRk8YfzcFIBxg9AWzROW3yk6QilDzy9l3fJDo=
 github.com/go-hamadryad/hamadryad v0.6.0 h1:qCeNCcC98B3RDME56AH5FMlGkiJfI/JnjIOe2ZyrZ4w=
 github.com/go-hamadryad/hamadryad v0.6.0/go.mod h1:FkgUwFwWMpFbXM/ddrqUSHN+T59F9Y3/0neSiE0tE00=
 github.com/go-macos/metal v0.8.0 h1:BWv+rlHEwvbBwFtHuZzLvnjoqb14hvIftmHMhWP4MOA=
