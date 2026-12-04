@@ -128,13 +128,9 @@ Phases at n = 4096, mean ms per `Gemm`:
 The phase figures are means over the rounds (the comparison tables are
 medians). The unsplit host "rest" phase (scaling + residues + Garner, not
 separated by the tool) is 97.5 to 97.9 % of the time; the Metal kernel is
-about 2 %. n = 8192 was not run in this session. For scale: the n = 4096
-block (5 rounds, both moduli counts, ozaki and Accelerate) is about 2 minutes
-at v0.8.0 and 3 minutes at v0.7.0 (5 rounds times the two median ozaki times
-in the tables), and the four-size runs took 3 min 23 s (v0.8.0) and about
-5 min 20 s (v0.7.0) of wall time. The 8192 block would cost about 8 times the
-4096 block (about 16 and 26 minutes), an extrapolation, not a measurement.
-Against the design's success criterion (below Accelerate full
+about 2 %. n = 8192 was not run in this session. The four-size runs took
+203 s (v0.8.0) and about 320 s (v0.7.0) of wall time, taken from command
+timestamps. Against the design's success criterion (below Accelerate full
 machine at n >= 4096) the v0.7.0 result is a failure by 90 to 120 times.
 The tool splits the host work as one "rest" figure; the five-way split
 (scaling, residues, accumulate, Garner) needs a finer instrument.
