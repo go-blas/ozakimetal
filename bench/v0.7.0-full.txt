@@ -1,0 +1,22 @@
+# full machine, GOMAXPROCS=16, backend metal-simdgroup-half, load 7.1, 5 rounds, median of rounds
+     n moduli     ozaki ms     accel ms    ratio    max rel
+   512     14       264.76         0.44   607.07   2.26e-15
+   512     16       341.23         0.43   795.09   1.64e-15
+  1024     14      1028.55         2.83   363.98   4.48e-15
+  1024     16      1343.12         2.91   461.34   2.72e-15
+  2048     14      4349.62        24.17   179.94   4.86e-15
+  2048     16      5533.44        21.46   257.89   3.78e-15
+  4096     14     16849.19       187.96    89.64   9.15e-15
+  4096     16     22290.27       185.80   119.97   6.04e-15
+
+phases of the Metal path, mean ms per Gemm (pack, kernel and unpack are summed over the moduli;
+rest = residues, Garner and scaling on the host, i.e. total minus the three)
+     n moduli      total       pack     kernel     unpack       rest
+   512     14     264.49       2.51      15.34       0.34     246.30
+   512     16     342.38       2.98      17.79       0.40     321.21
+  1024     14    1029.69       5.00      24.30       0.82     999.57
+  1024     16    1351.24       6.18      29.60       0.96    1314.50
+  2048     14    4395.45      20.21     137.29       3.59    4234.37
+  2048     16    5514.60      17.82     157.59       3.20    5335.99
+  4096     14   16784.86      48.92     368.18       8.83   16358.93
+  4096     16   22259.75      59.93     407.96       9.49   21782.38

@@ -99,14 +99,76 @@ Target machine: Apple M4 Max, Go 1.27.4 darwin/arm64.
 
 ### Results
 
-**None yet.** The machine's 1-minute load was 25 to 40 when this stage was
-written, so the benchmark refused to run (`1-minute load 24.8 is above 8.0`)
-and the run is deferred. No speed claim is made. The phase split is therefore
-also pending: the tool reports wall-clock phases from `Stats`, not a pprof
-attribution.
+Apple M4 Max (16 cores), Go 1.27.4 darwin/arm64, Accelerate `cblas_dgemm`
+as the reference, 5 interleaved rounds per size, median. Raw output:
+`bench/v0.7.0-full.txt`.
 
-The Accelerate binding in `cmd/ozakibench` has been built and its refusal path
-run; its first measurement is the deferred run.
+**go-blas/blas v0.7.0 (ozakimetal v0.1.1 as released), full machine,
+1-minute load 7.1 when the run started** (the tool checks the load once, at
+the start; it was not sampled during the run):
+
+|    n | moduli | ozaki ms | Accelerate ms | ratio |
+|-----:|-------:|---------:|--------------:|------:|
+|  512 |     14 |   264.76 |          0.44 |   607 |
+|  512 |     16 |   341.23 |          0.43 |   795 |
+| 1024 |     14 |  1028.55 |          2.83 |   364 |
+| 1024 |     16 |  1343.12 |          2.91 |   461 |
+| 2048 |     14 |  4349.62 |         24.17 |   180 |
+| 2048 |     16 |  5533.44 |         21.46 |   258 |
+| 4096 |     14 | 16849.19 |        187.96 |    90 |
+| 4096 |     16 | 22290.27 |        185.80 |   120 |
+
+Phases at n = 4096, mean ms per `Gemm`:
+
+| moduli | total | pack | kernel | unpack | rest (host: scaling, residues, Garner) |
+|-------:|------:|-----:|-------:|-------:|-----:|
+| 14 | 16784.86 | 48.92 | 368.18 | 8.83 | 16358.93 |
+| 16 | 22259.75 | 59.93 | 407.96 | 9.49 | 21782.38 |
+
+The phase figures are means over the rounds (the comparison tables are
+medians). The unsplit host "rest" phase (scaling + residues + Garner, not
+separated by the tool) is 97.5 to 97.9 % of the time; the Metal kernel is
+about 2 %. n = 8192 was not run in this session. The four-size runs took
+203 s (v0.8.0) and about 320 s (v0.7.0) of wall time, taken from command
+timestamps. Against the design's success criterion (below Accelerate full
+machine at n >= 4096) the v0.7.0 result is a failure by 90 to 120 times.
+The tool splits the host work as one "rest" figure; the five-way split
+(scaling, residues, accumulate, Garner) needs a finer instrument.
+
+**go-blas/blas v0.8.0 (stage B, fixed-width Garner), full machine, load 7.1
+at the start** (`bench/v0.8.0-full.txt`; the v0.7.0 run was taken hours
+earlier, under another load, so the comparison is indicative; the max relative
+difference to Accelerate is identical in both):
+
+|    n | moduli | ozaki ms | Accelerate ms | ratio | v0.7.0 ozaki ms |
+|-----:|-------:|---------:|--------------:|------:|----------------:|
+|  512 |     14 |   163.35 |          0.44 |   369 |          264.76 |
+|  512 |     16 |   213.30 |          0.45 |   476 |          341.23 |
+| 1024 |     14 |   615.99 |          2.82 |   218 |         1028.55 |
+| 1024 |     16 |   820.43 |          3.07 |   267 |         1343.12 |
+| 2048 |     14 |  2553.43 |         22.18 |   115 |         4349.62 |
+| 2048 |     16 |  3427.98 |         26.70 |   128 |         5533.44 |
+| 4096 |     14 |  9946.65 |        214.82 |    46 |        16849.19 |
+| 4096 |     16 | 13588.56 |        211.33 |    64 |        22290.27 |
+
+Phases at n = 4096 (v0.8.0), mean ms per `Gemm`:
+
+| moduli | total | pack | kernel | unpack | rest |
+|-------:|------:|-----:|-------:|-------:|-----:|
+| 14 | 9962.19 | 59.16 | 314.36 | 11.75 | 9576.92 |
+| 16 | 14636.35 | 78.27 | 414.66 | 14.64 | 14128.78 |
+
+Stage B cuts the time by about 40 % but the unsplit host "rest" phase is still
+96 to 97 % of it (means, as above), and the success criterion (below Accelerate full machine at
+n >= 4096) is still missed, by 46 to 64 times. Single core
+(`bench/v0.8.0-single.txt`, load 7.8, n up to 2048 only; n = 4096 not run for
+time) gives the same ozaki times as the full machine (n = 2048: 2587 and
+3333 ms against 2553 and 3428 ms) while Accelerate is 1.6 to 2.0 times slower
+than on the full machine. This suggests, but does not prove, that the "rest"
+phase is not parallelised: it is inferred from the single-core and
+full-machine times being alike, not from a profile. The T4 equality
+tests pass with v0.8.0 (`bench/v0.8.0-test.txt`, `TestT4GemmEqualsCPU` model
+and both GPU kernels). The v0.7.0 `--single` run was not taken.
 
 ## License
 
