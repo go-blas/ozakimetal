@@ -160,6 +160,11 @@ func build(dev *metal.Device, kc int, half, probe bool) (*Backend, error) {
 		lib.Close()
 		return nil, fmt.Errorf("%w: building the %s pipeline: %v", ErrNoMatrixUnit, typ, err)
 	}
+	if err := requireWidth(dev); err != nil {
+		pipe.Close()
+		lib.Close()
+		return nil, fmt.Errorf("%s kernel: %w", typ, err)
+	}
 	b := &Backend{dev: dev, devName: dev.Name(), lib: lib, pipe: pipe, half: half, kc: kc, newBuffer: dev.NewBuffer, run: dev.Run}
 	if probe {
 		if err := b.selfProbe(); err != nil {
