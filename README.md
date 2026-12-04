@@ -125,8 +125,12 @@ Phases at n = 4096, mean ms per `Gemm`:
 | 14 | 16784.86 | 48.92 | 368.18 | 8.83 | 16358.93 |
 | 16 | 22259.75 | 59.93 | 407.96 | 9.49 | 21782.38 |
 
-The host reconstruction is 97.5 to 97.9 % of the time; the Metal kernel is
-about 2 %. Against the design's success criterion (below Accelerate full
+The phase figures are means over the rounds (the comparison tables are
+medians). The unsplit host "rest" phase (scaling + residues + Garner, not
+separated by the tool) is 97.5 to 97.9 % of the time; the Metal kernel is
+about 2 %. n = 8192 was not run: one n = 4096 round took several minutes
+and the 8192 case is about 8 times more work, above the 10 minutes per round
+the plan allowed. Against the design's success criterion (below Accelerate full
 machine at n >= 4096) the v0.7.0 result is a failure by 90 to 120 times.
 The tool splits the host work as one "rest" figure; the five-way split
 (scaling, residues, accumulate, Garner) needs a finer instrument.
@@ -154,13 +158,15 @@ Phases at n = 4096 (v0.8.0), mean ms per `Gemm`:
 | 14 | 9962.19 | 59.16 | 314.36 | 11.75 | 9576.92 |
 | 16 | 14636.35 | 78.27 | 414.66 | 14.64 | 14128.78 |
 
-Stage B cuts the time by about 40 % but the host reconstruction is still
-96 to 97 % of it, and the success criterion (below Accelerate full machine at
+Stage B cuts the time by about 40 % but the unsplit host "rest" phase is still
+96 to 97 % of it (means, as above), and the success criterion (below Accelerate full machine at
 n >= 4096) is still missed, by 46 to 64 times. Single core
 (`bench/v0.8.0-single.txt`, load 7.8, n up to 2048 only; n = 4096 not run for
 time) gives the same ozaki times as the full machine (n = 2048: 2587 and
-3333 ms against 2553 and 3428 ms) while Accelerate doubles: the "rest" phase
-runs on one core in both modes, so it is not parallelised. The T4 equality
+3333 ms against 2553 and 3428 ms) while Accelerate is 1.6 to 2.0 times slower
+than on the full machine. This suggests, but does not prove, that the "rest"
+phase is not parallelised: it is inferred from the single-core and
+full-machine times being alike, not from a profile. The T4 equality
 tests pass with v0.8.0 (`bench/v0.8.0-test.txt`, `TestT4GemmEqualsCPU` model
 and both GPU kernels). The v0.7.0 `--single` run was not taken.
 
