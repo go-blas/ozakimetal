@@ -131,14 +131,38 @@ machine at n >= 4096) the v0.7.0 result is a failure by 90 to 120 times.
 The tool splits the host work as one "rest" figure; the five-way split
 (scaling, residues, accumulate, Garner) needs a finer instrument.
 
-**go-blas/blas v0.8.0 (stage B, fixed-width Garner): not measured.**
-`go.mod` is bumped to v0.8.0 and the T4 equality tests pass with it
-(`bench/v0.8.0-test.txt`, `TestT4GemmEqualsCPU` model and both GPU kernels),
-but the machine's 1-minute load stayed between 10 and 30 for the hour that
-followed the v0.7.0 run, so `ozakibench` refused to run and no v0.8.0 number
-is claimed. The `--single` runs are pending for the same reason. Re-run
-`go run ./cmd/ozakibench` and `go run ./cmd/ozakibench --single` when the
-load is at most 8.
+**go-blas/blas v0.8.0 (stage B, fixed-width Garner), full machine, load 7.1
+at the start** (`bench/v0.8.0-full.txt`; the v0.7.0 run was taken hours
+earlier, under another load, so the comparison is indicative; the max relative
+difference to Accelerate is identical in both):
+
+|    n | moduli | ozaki ms | Accelerate ms | ratio | v0.7.0 ozaki ms |
+|-----:|-------:|---------:|--------------:|------:|----------------:|
+|  512 |     14 |   163.35 |          0.44 |   369 |          264.76 |
+|  512 |     16 |   213.30 |          0.45 |   476 |          341.23 |
+| 1024 |     14 |   615.99 |          2.82 |   218 |         1028.55 |
+| 1024 |     16 |   820.43 |          3.07 |   267 |         1343.12 |
+| 2048 |     14 |  2553.43 |         22.18 |   115 |         4349.62 |
+| 2048 |     16 |  3427.98 |         26.70 |   128 |         5533.44 |
+| 4096 |     14 |  9946.65 |        214.82 |    46 |        16849.19 |
+| 4096 |     16 | 13588.56 |        211.33 |    64 |        22290.27 |
+
+Phases at n = 4096 (v0.8.0), mean ms per `Gemm`:
+
+| moduli | total | pack | kernel | unpack | rest |
+|-------:|------:|-----:|-------:|-------:|-----:|
+| 14 | 9962.19 | 59.16 | 314.36 | 11.75 | 9576.92 |
+| 16 | 14636.35 | 78.27 | 414.66 | 14.64 | 14128.78 |
+
+Stage B cuts the time by about 40 % but the host reconstruction is still
+96 to 97 % of it, and the success criterion (below Accelerate full machine at
+n >= 4096) is still missed, by 46 to 64 times. Single core
+(`bench/v0.8.0-single.txt`, load 7.8, n up to 2048 only; n = 4096 not run for
+time) gives the same ozaki times as the full machine (n = 2048: 2587 and
+3333 ms against 2553 and 3428 ms) while Accelerate doubles: the "rest" phase
+runs on one core in both modes, so it is not parallelised. The T4 equality
+tests pass with v0.8.0 (`bench/v0.8.0-test.txt`, `TestT4GemmEqualsCPU` model
+and both GPU kernels). The v0.7.0 `--single` run was not taken.
 
 ## License
 
