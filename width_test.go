@@ -9,46 +9,28 @@ import (
 	"github.com/go-macos/metal"
 )
 
-func TestCheckWidth(t *testing.T) {
-	if err := checkWidth(32); err != nil {
-		t.Fatalf("width 32 refused: %v", err)
-	}
-	for _, w := range []int{-1, 0, 1, 8, 16, 31, 33, 64, 128} {
-		err := checkWidth(w)
-		if !errors.Is(err, ozaki.ErrBackend) {
-			t.Errorf("width %d: err = %v, want one wrapping ozaki.ErrBackend", w, err)
-		}
-	}
-}
-
-// withWidth replaces the width measurement for one test.
-func withWidth(t *testing.T, f func(*metal.Device) (int, error)) {
-	t.Helper()
-	old := widthOf
-	widthOf = f
-	t.Cleanup(func() { widthOf = old })
-}
-
-// requireWidth runs off-GPU: the seam never touches the device.
-func TestRequireWidthThroughTheSeam(t *testing.T) {
+func TestCheckGeometry(t *testing.T) {
 	cases := []struct {
 		name    string
-		w       int
-		err     error
+		g       geometry
 		refused bool
 	}{
-		{"32", 32, nil, false},
-		{"64", 64, nil, true},
-		{"16", 16, nil, true},
-		{"zero", 0, nil, true},
-		{"unmeasurable", 0, errors.New("no pipeline"), true},
-		// An error refuses even when the width it came with would pass.
-		{"32 with an error", 32, errors.New("no pipeline"), true},
+		{"32 and 1024", geometry{32, 1024}, false},
+		{"32 and 32", geometry{32, 32}, false},
+		{"32 and 896", geometry{32, 896}, false},
+		{"width 64", geometry{64, 1024}, true},
+		{"width 16", geometry{16, 1024}, true},
+		{"width 0", geometry{0, 1024}, true},
+		{"group 0", geometry{32, 0}, true},
+		{"group negative", geometry{32, -32}, true},
+		{"group not a multiple of 32", geometry{32, 1000}, true},
+		{"group 48", geometry{32, 48}, true},
+		{"group above 1024", geometry{32, 1056}, true},
+		{"group is the whole probe", geometry{32, probeThreads}, true},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			withWidth(t, func(*metal.Device) (int, error) { return tc.w, tc.err })
-			err := requireWidth(nil)
+			err := checkGeometry(tc.g)
 			if !tc.refused {
 				if err != nil {
 					t.Fatalf("refused: %v", err)
@@ -58,73 +40,121 @@ func TestRequireWidthThroughTheSeam(t *testing.T) {
 			if !errors.Is(err, ozaki.ErrBackend) {
 				t.Fatalf("err = %v, want one wrapping ozaki.ErrBackend", err)
 			}
-			if tc.err != nil && !errors.Is(err, ozaki.ErrBackend) {
-				t.Fatalf("an unmeasurable width was not refused as ErrBackend: %v", err)
+			var ge *GeometryError
+			if !errors.As(err, &ge) {
+				t.Fatalf("err = %v, want a *GeometryError", err)
+			}
+			if ge.SIMDWidth != tc.g.simd || ge.GroupSize != tc.g.group {
+				t.Fatalf("GeometryError = %+v, want the measured %+v", *ge, tc.g)
 			}
 		})
 	}
 }
 
-// Each device call of the measurement that fails is reported, naming the step,
-// and the measurement then gives no width.
-func TestDeviceWidthReportsEveryFailedStep(t *testing.T) {
+// withGeometry replaces the geometry measurement for one test.
+func withGeometry(t *testing.T, f func(*metal.Device, *metal.Pipeline, *metal.Buffer) (geometry, error)) {
+	t.Helper()
+	old := geometryOf
+	geometryOf = f
+	t.Cleanup(func() { geometryOf = old })
+}
+
+// requireGeometry runs off-GPU: the seam never touches the device.
+func TestRequireGeometryThroughTheSeam(t *testing.T) {
+	boom := errors.New("no pipeline")
+	cases := []struct {
+		name    string
+		g       geometry
+		err     error
+		refused bool
+	}{
+		{"32 and 1024", geometry{32, 1024}, nil, false},
+		{"width 64", geometry{64, 1024}, nil, true},
+		{"zero", geometry{}, nil, true},
+		{"group of 48", geometry{32, 48}, nil, true},
+		// An error refuses even when the numbers it came with would pass.
+		{"valid numbers with an error", geometry{32, 1024}, boom, true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			withGeometry(t, func(*metal.Device, *metal.Pipeline, *metal.Buffer) (geometry, error) { return tc.g, tc.err })
+			err := requireGeometry(nil, nil, nil)
+			if !tc.refused {
+				if err != nil {
+					t.Fatalf("refused: %v", err)
+				}
+				return
+			}
+			if !errors.Is(err, ozaki.ErrBackend) {
+				t.Fatalf("err = %v, want one wrapping ozaki.ErrBackend", err)
+			}
+			if tc.err != nil && !errors.Is(err, tc.err) {
+				t.Fatalf("err = %v, lost the cause of the failed measurement (want errors.Is %v)", err, tc.err)
+			}
+		})
+	}
+}
+
+// The failed device call of the measurement is reported, naming the step, and
+// wraps its cause.
+func TestMeasureGeometryReportsAFailedRun(t *testing.T) {
 	be := gpuOrSkip(t)
 	defer be.Close()
 	boom := errors.New("boom")
-	steps := []struct {
-		name string
-		set  func()
-		want string
-	}{
-		{"compile", func() {
-			widthSteps.compile = func(*metal.Device, string) (*metal.Library, error) { return nil, boom }
-		}, "compiling the width kernel"},
-		{"pipeline", func() {
-			widthSteps.pipeline = func(*metal.Library, string) (*metal.Pipeline, error) { return nil, boom }
-		}, "building the width pipeline"},
-		{"buffer", func() {
-			widthSteps.newBuffer = func(*metal.Device, int) (*metal.Buffer, error) { return nil, boom }
-		}, "allocating the width buffer"},
-		{"run", func() {
-			widthSteps.run = func(*metal.Device, func(*metal.Encoder)) error { return boom }
-		}, "running the width kernel"},
+	old := geometrySteps
+	t.Cleanup(func() { geometrySteps = old })
+	geometrySteps.run = func(*metal.Device, func(*metal.Encoder)) error { return boom }
+	g, err := measureGeometry(be.dev, be.pipe, be.geo)
+	if !errors.Is(err, boom) || !strings.Contains(err.Error(), "running the geometry probe") {
+		t.Fatalf("err = %v, want the probe step wrapping the cause", err)
 	}
-	for _, st := range steps {
-		t.Run(st.name, func(t *testing.T) {
-			old := widthSteps
-			t.Cleanup(func() { widthSteps = old })
-			st.set()
-			w, err := deviceWidth(be.dev)
-			if !errors.Is(err, boom) || !strings.Contains(err.Error(), st.want) {
-				t.Fatalf("err = %v, want %q wrapping the step's error", err, st.want)
-			}
-			if w != 0 {
-				t.Fatalf("width %d with an error", w)
-			}
-		})
+	if g != (geometry{}) {
+		t.Fatalf("geometry %+v with an error", g)
 	}
 }
 
-// On a GPU: the measured width is 32 on the verified device, and an Open on a
-// device that reports another width is refused with ozaki.ErrBackend.
-func TestDeviceWidthAndOpenRefusal(t *testing.T) {
+// The buffer allocation of Open reports its cause and refuses as ErrBackend.
+func TestOpenReportsAFailedGeometryBuffer(t *testing.T) {
+	be := gpuOrSkip(t)
+	be.Close()
+	boom := errors.New("boom")
+	old := geometrySteps
+	t.Cleanup(func() { geometrySteps = old })
+	geometrySteps.newBuffer = func(*metal.Device, int) (*metal.Buffer, error) { return nil, boom }
+	b, err := Open()
+	if err == nil {
+		b.Close()
+		t.Fatal("Open succeeded without a geometry buffer")
+	}
+	if !errors.Is(err, boom) || !errors.Is(err, ozaki.ErrBackend) {
+		t.Fatalf("err = %v, want one wrapping the cause and ozaki.ErrBackend", err)
+	}
+}
+
+// On a GPU: the geometry of the pipeline the backend runs is accepted, is read
+// from that pipeline, and an Open on a pipeline that reports another geometry
+// is refused with a *GeometryError.
+func TestGeometryOfTheRunningPipelineAndOpenRefusal(t *testing.T) {
 	be := gpuOrSkip(t)
 	defer be.Close()
-	w, err := deviceWidth(be.dev)
+	g, err := measureGeometry(be.dev, be.pipe, be.geo)
 	if err != nil {
-		t.Fatalf("deviceWidth: %v", err)
+		t.Fatalf("measureGeometry: %v", err)
 	}
-	t.Logf("GPU %s: SIMD-group width %d", be.Device(), w)
-	if w != simdWidth {
-		t.Fatalf("width %d on a device Open accepted", w)
+	t.Logf("GPU %s: SIMD-group width %d, threadgroup %d", be.Device(), g.simd, g.group)
+	if err := checkGeometry(g); err != nil {
+		t.Fatalf("a geometry Open accepted is refused: %v", err)
 	}
-	withWidth(t, func(*metal.Device) (int, error) { return 64, nil })
-	b2, err := Open()
-	if err == nil {
-		b2.Close()
-		t.Fatal("Open accepted a device reporting a SIMD-group width of 64")
-	}
-	if !errors.Is(err, ozaki.ErrBackend) {
-		t.Fatalf("err = %v, want one wrapping ozaki.ErrBackend", err)
+	for _, bad := range []geometry{{64, 1024}, {32, 1000}} {
+		withGeometry(t, func(*metal.Device, *metal.Pipeline, *metal.Buffer) (geometry, error) { return bad, nil })
+		b2, err := Open()
+		if err == nil {
+			b2.Close()
+			t.Fatalf("Open accepted a pipeline reporting %+v", bad)
+		}
+		var ge *GeometryError
+		if !errors.Is(err, ozaki.ErrBackend) || !errors.As(err, &ge) || ge.SIMDWidth != bad.simd || ge.GroupSize != bad.group {
+			t.Fatalf("err = %v, want a *GeometryError for %+v wrapping ozaki.ErrBackend", err, bad)
+		}
 	}
 }
