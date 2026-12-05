@@ -177,6 +177,7 @@ func build(dev *metal.Device, kc int, half, probe bool) (*Backend, error) {
 	if probe {
 		if err := b.selfProbe(); err != nil {
 			b.releaseBuffers()
+			geo.Close()
 			pipe.Close()
 			lib.Close()
 			return nil, fmt.Errorf("%s kernel: %w", typ, err)
