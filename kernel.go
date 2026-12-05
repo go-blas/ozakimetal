@@ -32,9 +32,14 @@ using namespace metal;
 struct P { uint Kp; uint Np; uint blocksN; uint blocks; };
 kernel void mm(device const TYPE *A [[buffer(0)]], device const TYPE *Bt [[buffer(1)]],
                device int *C [[buffer(2)]], constant P &p [[buffer(3)]],
+               device uint *geo [[buffer(4)]],
                uint tid [[thread_position_in_grid]],
                uint lane [[thread_index_in_simdgroup]],
-               uint sgi [[simdgroup_index_in_threadgroup]]) {
+               uint sgi [[simdgroup_index_in_threadgroup]],
+               uint simd [[threads_per_simdgroup]],
+               uint group [[threads_per_threadgroup]]) {
+    // The geometry this pipeline runs with, read back by Open (width.go).
+    if (tid == 0) { geo[0] = simd; geo[1] = group; }
     threadgroup float scr[32][64];
     // Every thread of the threadgroup reaches every barrier below, so the
     // SIMD-groups past the last block run on block 0 and do not store.

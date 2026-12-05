@@ -71,13 +71,21 @@ turns the skip into a failure.
   sees it (it never returns a wrong result by design, but a probe is a sample:
   a device that is wrong rarely may pass it). The macOS CI lane runs the GPU
   tests 50 times so that an intermittent failure shows.
-* The kernel is written for a SIMD-group width of 32. `go-macos/metal` (v0.8.0,
-  the latest release) does not expose the pipeline's `threadExecutionWidth`, so
-  `Open` measures the width with a one-thread kernel that writes the MSL builtin
-  `threads_per_simdgroup`, and refuses any device whose width is not 32 (or
-  whose width cannot be measured) with an error wrapping `ozaki.ErrBackend`.
-  The width is a software seam, so the refusal is tested off-GPU. Measured on
-  the Apple M4 Max: 32.
+* The kernel is written for a SIMD-group width of 32 and a threadgroup of at
+  most 32 SIMD-groups (its scratch is one row per SIMD-group). `go-macos/metal`
+  (v0.8.0, the latest release) does not expose the pipeline's
+  `threadExecutionWidth` or `maxTotalThreadsPerThreadgroup`, so `Open` runs the
+  kernel's own pipeline once on an empty problem over 2048 threads, and the
+  kernel's thread 0 writes the MSL builtins `threads_per_simdgroup` and
+  `threads_per_threadgroup` to a buffer. `Open` refuses the pipeline, with a
+  `*GeometryError` that wraps `ozaki.ErrBackend`, unless the width is 32 and
+  the threadgroup is a positive multiple of 32 of at most 1024 threads (or if
+  the measurement fails). That is all it checks: the numbers of one probe
+  dispatch of each kernel, not what a later dispatch of another size gets (the
+  grid of `MatMul` is `min(maximum, blocks*32)` threads per group, a multiple
+  of 32 when the maximum is). The checks on the numbers are tested off-GPU;
+  the measurement itself is exercised on the GPU only. Measured on the Apple
+  M4 Max: width 32, threadgroup 1024.
 
 ## Benchmark
 
@@ -128,9 +136,8 @@ Phases at n = 4096, mean ms per `Gemm`:
 The phase figures are means over the rounds (the comparison tables are
 medians). The unsplit host "rest" phase (scaling + residues + Garner, not
 separated by the tool) is 97.5 to 97.9 % of the time; the Metal kernel is
-about 2 %. n = 8192 was not run in this session. The four-size runs took
-203 s (v0.8.0) and about 320 s (v0.7.0) of wall time, taken from command
-timestamps. Against the design's success criterion (below Accelerate full
+about 2 %. n = 8192 was not run in this session. (The run durations quoted here before
+(203 s and about 320 s) had no file under `bench/` and are dropped.) Against the design's success criterion (below Accelerate full
 machine at n >= 4096) the v0.7.0 result is a failure by 90 to 120 times.
 The tool splits the host work as one "rest" figure; the five-way split
 (scaling, residues, accumulate, Garner) needs a finer instrument.
@@ -169,6 +176,9 @@ phase is not parallelised: it is inferred from the single-core and
 full-machine times being alike, not from a profile. The T4 equality
 tests pass with v0.8.0 (`bench/v0.8.0-test.txt`, `TestT4GemmEqualsCPU` model
 and both GPU kernels). The v0.7.0 `--single` run was not taken.
+
+The tables above are against go-blas/blas v0.7.0 and v0.8.0. A rerun against
+go-blas/blas v0.9.0 is pending; no number in this section is from it.
 
 ## License
 

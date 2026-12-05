@@ -89,6 +89,7 @@ type Backend struct {
 	devName string
 	lib     *metal.Library
 	pipe    *metal.Pipeline
+	geo     *metal.Buffer // buffer 4: where the kernel's thread 0 reports the geometry
 	half    bool
 	kc      int
 	a, b, c *metal.Buffer
@@ -160,15 +161,23 @@ func build(dev *metal.Device, kc int, half, probe bool) (*Backend, error) {
 		lib.Close()
 		return nil, fmt.Errorf("%w: building the %s pipeline: %v", ErrNoMatrixUnit, typ, err)
 	}
-	if err := requireWidth(dev); err != nil {
+	geo, err := newGeoBuffer(dev)
+	if err != nil {
 		pipe.Close()
 		lib.Close()
 		return nil, fmt.Errorf("%s kernel: %w", typ, err)
 	}
-	b := &Backend{dev: dev, devName: dev.Name(), lib: lib, pipe: pipe, half: half, kc: kc, newBuffer: dev.NewBuffer, run: dev.Run}
+	if err := requireGeometry(dev, pipe, geo); err != nil {
+		geo.Close()
+		pipe.Close()
+		lib.Close()
+		return nil, fmt.Errorf("%s kernel: %w", typ, err)
+	}
+	b := &Backend{dev: dev, devName: dev.Name(), lib: lib, pipe: pipe, geo: geo, half: half, kc: kc, newBuffer: dev.NewBuffer, run: dev.Run}
 	if probe {
 		if err := b.selfProbe(); err != nil {
 			b.releaseBuffers()
+			geo.Close()
 			pipe.Close()
 			lib.Close()
 			return nil, fmt.Errorf("%s kernel: %w", typ, err)
@@ -220,9 +229,10 @@ func (b *Backend) Close() {
 	b.releaseBuffers()
 	if b.pipe != nil {
 		b.pipe.Close()
+		b.geo.Close()
 		b.lib.Close()
 		b.dev.Close()
-		b.pipe, b.lib, b.dev = nil, nil, nil
+		b.pipe, b.geo, b.lib, b.dev = nil, nil, nil, nil
 	}
 }
 
@@ -325,6 +335,7 @@ func (b *Backend) MatMul(m, n, k int, a []int16, lda int, bt []int16, ldb int, c
 		e.Buffer(1, b.b)
 		e.Buffer(2, b.c)
 		metal.Constant(e, 3, &p)
+		e.Buffer(4, b.geo)
 		e.Dispatch(int(p.Blocks) * 32)
 	}); err != nil {
 		return err
