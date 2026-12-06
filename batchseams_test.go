@@ -62,6 +62,11 @@ func TestOpenBatchReportsABuildFailure(t *testing.T) {
 
 func TestOpenBatchReportsTheDeviceError(t *testing.T) {
 	swap(t, &openDevice, func() (*metal.Device, error) { return nil, errInjected })
+	defer func() {
+		if r := recover(); r != nil {
+			t.Errorf("OpenBatch ignored the device error and panicked: %v", r)
+		}
+	}()
 	bt, err := OpenBatch()
 	if bt != nil || !errors.Is(err, errInjected) {
 		t.Fatalf("OpenBatch = %v, %v", bt, err)
