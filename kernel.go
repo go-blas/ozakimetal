@@ -29,7 +29,7 @@ const kernelSource = `
 #include <metal_stdlib>
 #include <metal_simdgroup_matrix>
 using namespace metal;
-struct P { uint Kp; uint Np; uint blocksN; uint blocks; };
+struct P { uint Kp; uint Np; uint blocksN; uint blocks; uint M; uint N; uint kcO; uint mod; uint plane; };
 kernel void mm(device const TYPE *A [[buffer(0)]], device const TYPE *Bt [[buffer(1)]],
                device int *C [[buffer(2)]], constant P &p [[buffer(3)]],
                device uint *geo [[buffer(4)]],

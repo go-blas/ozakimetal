@@ -1,0 +1,10 @@
+go test fuzz v1
+int(9223372036854775807)
+int(1)
+int(2)
+int(0)
+int(2)
+int(0)
+int(1)
+int64(255)
+bool(false)

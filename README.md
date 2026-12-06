@@ -1,8 +1,9 @@
 # ozakimetal
 
 A Metal GPU backend for the integer GEMM of the Ozaki II scheme in
-[go-blas/blas](https://github.com/go-blas/blas) (`ozaki.Backend`). Stage A:
-the kernels, the exactness tests and a benchmark against Accelerate. Pure Go,
+[go-blas/blas](https://github.com/go-blas/blas) (`ozaki.Backend` and
+`ozaki.BatchBackend`): the kernels, the exactness tests and a benchmark against
+Accelerate. Pure Go,
 no cgo; Metal is reached through [go-macos/metal](https://github.com/go-macos/metal).
 
 ```go
@@ -27,6 +28,31 @@ accepted (residues at -128); `ozaki.Gemm` cuts K at 133144 for an odd modulus
 
 Two kernels: a half-input kernel (operands packed as half, exact for
 [-128, 127]) and a float-input fallback. `Open` tries half first.
+
+## Batch path (`OpenBatch`)
+
+`OpenBatch()` returns a `*Batch`, which embeds `*Backend` (plain `MatMul`
+works unchanged) and implements `ozaki.BatchBackend`. `Residues(m, n, k, a, bt,
+ms, res)` does in one GPU submission what `ozaki.Gemm` otherwise does with one
+`MatMul` round trip per modulus and chunk, from the scaled operands uploaded
+once:
+
+- the residue reduction of A' and B'ᵀ modulo every modulus. The GPU has no
+  float64, so the operands go up as their binary64 bits and are decoded on the
+  device (`M * 2^e`, with a table of `2^e mod m` computed by the host);
+- the chunked exact integer GEMM, with the int32 tile reduced modulo m every
+  run of the inner dimension whose int32 sum cannot overflow;
+- the final mod, written as one `uint16` residue per element.
+
+The output equals `ozaki.CPUBatch` exactly, and `ozaki.Gemm` with a `*Batch`
+gives the same bits as with the plain `*Backend`. Arguments are checked in plain
+Go before any device allocation: a wrong argument wraps `ozaki.ErrArg`, a
+problem whose operands, residue planes or grids do not fit one GPU buffer wraps
+`ozaki.ErrSize`, and every size is computed with overflow checks (refuse, never
+wrap). Moduli are 2..256, at most 1024 of them. `OpenBatch` also probes
+`Residues` (the lying pattern, a plane longer than one int32 chunk, operands
+beyond 2^53) against an independent exact reference and refuses a device that
+gets one wrong (`ErrInexact`, wrapping `ozaki.ErrBackend`).
 
 ## Tests
 

@@ -276,7 +276,11 @@ func span(rows, k, ld int) (int, bool) {
 	return (rows-1)*ld + k, true
 }
 
-type params struct{ Kp, Np, BlocksN, Blocks uint32 }
+// params is the constant buffer 3 of both GEMM kernels (mm and the batch
+// kernel mmb): the batch kernel reads all nine fields, mm the first four.
+// Both declare the same nine-field struct, so the geometry probe binds one
+// size for either.
+type params struct{ Kp, Np, BlocksN, Blocks, M, N, KcO, Mod, Plane uint32 }
 
 // MatMul implements ozaki.Backend:
 //
@@ -328,7 +332,7 @@ func (b *Backend) MatMul(m, n, k int, a []int16, lda int, bt []int16, ldb int, c
 	}
 	t1 := time.Now()
 	blocksN := np / blockDim
-	p := params{uint32(kp), uint32(np), uint32(blocksN), uint32(mp / blockDim * blocksN)}
+	p := params{Kp: uint32(kp), Np: uint32(np), BlocksN: uint32(blocksN), Blocks: uint32(mp / blockDim * blocksN)}
 	if err := b.run(func(e *metal.Encoder) {
 		e.Use(b.pipe)
 		e.Buffer(0, b.a)
