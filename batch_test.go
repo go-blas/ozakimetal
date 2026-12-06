@@ -217,7 +217,7 @@ func TestBatchRefusalsOnDevice(t *testing.T) {
 			t.Errorf("%s: refusal wrote the result", name)
 		}
 	}
-	if err := b.Residues(1, 1, 1<<40, nil, nil, []int64{255}, res); !errors.Is(err, ozaki.ErrArg) {
+	if err := b.Residues(1, 1, math.MaxInt, nil, nil, []int64{255}, res); !errors.Is(err, ozaki.ErrArg) {
 		t.Errorf("lengths: %v", err)
 	}
 	// moduli are not corrupted
