@@ -51,7 +51,7 @@ problem whose operands, residue planes or grids do not fit one GPU buffer wraps
 `ozaki.ErrSize`, and every size is computed with overflow checks (refuse, never
 wrap); the grids are checked against a bound of their own (2^31-1 threads, a
 test lowers it to drive the refusal). `Residues` is safe for concurrent use:
-calls on one `Batch` are serialised (tested under `-race`). Moduli are 2..256, at most 1024 of them. `OpenBatch` also probes
+calls on one `Batch` are serialised (a concurrent test under `-race`; the detector cannot see writes into GPU memory, so a missing lock would show as wrong residues or a race on the buffers' fields). Moduli are 2..256, at most 1024 of them. `OpenBatch` also probes
 `Residues` (the lying pattern, a plane longer than one int32 chunk, operands
 beyond 2^53) against an independent exact reference and refuses a device that
 gets one wrong (`ErrInexact`, wrapping `ozaki.ErrBackend`).
