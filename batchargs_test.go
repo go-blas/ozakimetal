@@ -183,6 +183,9 @@ func FuzzCheckBatchShape(f *testing.F) {
 		if m < 0 || n < 0 || k < 0 || nmod < 1 || mod0 < 2 || mod0 > maxModulus {
 			t.Fatalf("accepted bad arguments %d %d %d %d %d", m, n, k, nmod, mod0)
 		}
+		if na != m*k || nb != n*k || nr != nmod*m*n {
+			t.Fatalf("accepted lengths a=%d bt=%d res=%d for m=%d n=%d k=%d moduli=%d", na, nb, nr, m, n, k, nmod)
+		}
 		for _, b := range []int{d.rawA, d.rawB, d.opA, d.opB, d.resBytes} {
 			if b < 0 || int64(b) >= maxBufferBytes {
 				t.Fatalf("buffer %d out of range", b)

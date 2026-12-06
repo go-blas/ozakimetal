@@ -19,8 +19,14 @@ func gpuBatchOrSkip(t *testing.T) *Batch {
 		if os.Getenv("OZAKIMETAL_REQUIRE_GPU") == "1" {
 			t.Fatalf("OZAKIMETAL_REQUIRE_GPU=1 but OpenBatch failed: %v", err)
 		}
-		if errors.Is(err, ErrUnsupported) || errors.Is(err, metal.ErrNoDevice) || errors.Is(err, ErrNoMatrixUnit) || errors.Is(err, ErrInexact) {
-			t.Skipf("no usable Metal GPU: %v", err)
+		// Skip only when the plain Backend is refused too: a device the plain
+		// kernel accepts but the batch kernels or their probe refuse is a
+		// failure of this package, not a missing GPU.
+		if plain, perr := Open(); perr == nil {
+			plain.Close()
+			t.Fatalf("the plain Backend opens but OpenBatch failed: %v", err)
+		} else if errors.Is(perr, ErrUnsupported) || errors.Is(perr, metal.ErrNoDevice) || errors.Is(perr, ErrNoMatrixUnit) || errors.Is(perr, ErrInexact) {
+			t.Skipf("no usable Metal GPU: %v", perr)
 		}
 		t.Fatalf("OpenBatch: %v", err)
 	}
@@ -238,10 +244,7 @@ func TestBatchRefusalsOnDevice(t *testing.T) {
 }
 
 func TestBatchClosed(t *testing.T) {
-	b, err := OpenBatch()
-	if err != nil {
-		t.Skipf("no usable Metal GPU: %v", err)
-	}
+	b := gpuBatchOrSkip(t)
 	b.Close()
 	if err := b.Residues(1, 1, 1, []float64{1}, []float64{1}, []int64{255}, make([]uint16, 1)); !errors.Is(err, ErrClosed) {
 		t.Errorf("err = %v", err)
