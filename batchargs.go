@@ -21,6 +21,10 @@ const (
 	maxModuli = 1024
 )
 
+// maxGrid bounds the threads of one dispatch (a uint32 in the kernel
+// arguments, and an int on 32-bit words). A variable so a test can lower it.
+var maxGrid uint64 = math.MaxInt32
+
 // batchDims is what the checks learned about a call: the sizes of the device
 // buffers and the largest exponent of the operands.
 type batchDims struct {
@@ -119,12 +123,24 @@ func checkBatchShape(m, n, k int, na, nbt int, ms []int64, nres int, half bool, 
 		}
 		*c.dst = int(u)
 	}
-	// The grids need no check of their own: the residue kernel runs one thread
-	// per padded element, so its grid is below opA/opB (bytes < 2^31 bounds the
-	// elements), and the GEMM grid, 32 threads per 32 x 32 block, is at most
-	// about m*n/32 * 32 with m*n*2 < 2^31 from resBytes; all fit a uint32 and
-	// an int on 32-bit words.
-	d.mp, d.np, d.kp, d.blocks = int(mp), int(np), int(kp), int(mp/blockDim*(np/blockDim))
+	// The grids: the residue kernel runs one thread per padded element and the
+	// GEMM 32 threads per 32 x 32 block. Both are bounded by the buffers above
+	// (so they cannot be reached with the real limit), but the bound is checked
+	// here against maxGrid, so that it is enforced, not only argued.
+	blocks := mp / blockDim * (np / blockDim)
+	for _, g := range []struct {
+		what string
+		xs   []uint64
+	}{
+		{"the residue grid of a", []uint64{mp, kp}},
+		{"the residue grid of bt", []uint64{np, kp}},
+		{"the GEMM grid", []uint64{blocks, 32}},
+	} {
+		if _, ok := mulChecked(maxGrid, g.xs...); !ok {
+			return batchDims{}, tooBig(g.what)
+		}
+	}
+	d.mp, d.np, d.kp, d.blocks = int(mp), int(np), int(kp), int(blocks)
 	return d, nil
 }
 

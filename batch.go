@@ -128,13 +128,13 @@ func (b *Batch) Close() {
 
 type redParams struct{ Rows, K, Kp, Total, Mod, TabOff, Top uint32 }
 
-// kcOf is the longest run of the inner dimension, a multiple of KC, whose
-// int32 sum cannot overflow for residues of radius mod/2 (the radius of
-// ozaki's moduli): kc * rho^2 <= 2^31-1.
-func kcOf(mod int64) int {
+// kcOf is the longest run of the inner dimension, a multiple of kc (the chunk
+// the kernel was compiled with, b.kc: one source of truth), whose int32 sum
+// cannot overflow for residues of radius mod/2 (the radius of ozaki's moduli):
+// run * rho^2 <= 2^31-1.
+func kcOf(kc int, mod int64) int {
 	rho := mod / 2
-	kc := int(lambda/(rho*rho)) / KC * KC
-	return max(kc, KC)
+	return max(int(lambda/(rho*rho))/kc*kc, kc)
 }
 
 // Residues implements ozaki.BatchBackend:
@@ -210,7 +210,7 @@ func (b *Batch) Residues(m, n, k int, a, bt []float64, ms []int64, res []uint16)
 				e.Dispatch(o.pad * d.kp)
 			}
 			p := params{Kp: uint32(d.kp), Np: uint32(d.np), BlocksN: uint32(blocksN), Blocks: uint32(d.blocks),
-				M: uint32(m), N: uint32(n), KcO: uint32(kcOf(mod)), Mod: uint32(mod), Plane: uint32(t * mn)}
+				M: uint32(m), N: uint32(n), KcO: uint32(kcOf(b.kc, mod)), Mod: uint32(mod), Plane: uint32(t * mn)}
 			e.Use(b.mmb)
 			e.Buffer(0, b.ra)
 			e.Buffer(1, b.rb)
