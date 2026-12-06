@@ -95,6 +95,9 @@ func TestResiduesEqualsCPUBatch(t *testing.T) {
 	r := rand.New(rand.NewSource(7))
 	shapes := [][3]int{{1, 1, 1}, {3, 5, 7}, {31, 33, 9}, {33, 31, 1025}, {64, 64, 1024}, {40, 70, 2100}, {2, 2, 9000}}
 	modSets := [][]int64{{256}, {2}, {255, 253, 251}, {256, 255, 253, 251, 247, 3, 2, 7}}
+	if testing.Short() { // the repeated CI lane runs this 50 times
+		shapes = shapes[:4]
+	}
 	for _, s := range shapes {
 		for _, ms := range modSets {
 			for _, wide := range []bool{false, true} {
@@ -121,7 +124,11 @@ func TestGemmBatchEqualsPlain(t *testing.T) {
 	bt := gpuBatchOrSkip(t)
 	r := rand.New(rand.NewSource(11))
 	for _, mods := range []int{0, 16, 24} {
-		for _, s := range [][3]int{{5, 7, 9}, {33, 35, 300}, {64, 40, 1100}} {
+		shapes := [][3]int{{5, 7, 9}, {33, 35, 300}, {64, 40, 1100}}
+		if testing.Short() { // the repeated CI lane runs this 50 times
+			shapes = shapes[:2]
+		}
+		for _, s := range shapes {
 			m, n, k := s[0], s[1], s[2]
 			a, b := make([]float64, m*k), make([]float64, k*n)
 			for i := range a {

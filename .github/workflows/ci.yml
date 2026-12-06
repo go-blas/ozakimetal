@@ -44,7 +44,7 @@ jobs:
       # where it accepts it, a wrong result in any of the 50 runs fails the lane.
       - name: GPU tests, repeated
         if: runner.os == 'macOS'
-        run: go test -short -count=50 -v -run 'Differential|LambdaLying|SelfProbe|GemmEqualsCPU|GemmErrorBound|Concurrent|Lifecycle|LargeK|Refuses|ResiduesEqualsCPUBatch|GemmBatchEqualsPlain' .
+        run: go test -short -count=50 -timeout 30m -v -run 'Differential|LambdaLying|SelfProbe|GemmEqualsCPU|GemmErrorBound|Concurrent|Lifecycle|LargeK|Refuses|ResiduesEqualsCPUBatch|GemmBatchEqualsPlain' .
 
   # The module must build and vet with cgo off on every platform it claims
   # (go-macos/metal is purego), and its tests run on the 32-bit x86 lane, which
