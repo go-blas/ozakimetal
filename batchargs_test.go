@@ -12,6 +12,14 @@ import (
 
 var okMods = []int64{256, 255, 253}
 
+func manyMods(n int) []int64 {
+	ms := make([]int64, n)
+	for i := range ms {
+		ms[i] = 255
+	}
+	return ms
+}
+
 func TestCheckBatchShapeRefusals(t *testing.T) {
 	big := int(math.MaxInt)
 	cases := []struct {
@@ -37,7 +45,10 @@ func TestCheckBatchShapeRefusals(t *testing.T) {
 		{"modulus negative", 1, 1, 1, 1, 1, 1, []int64{-5}, ozaki.ErrArg},
 		{"no modulus", 1, 1, 1, 1, 1, 0, nil, ozaki.ErrArg},
 		{"no modulus huge m*n", big, big, 1, 0, 0, 0, nil, ozaki.ErrArg},
-		{"too many moduli", 1, 1, 1, 1, 1, maxModuli + 1, make([]int64, maxModuli+1), ozaki.ErrArg},
+		{"negative m, lengths agree", -1, 1, 0, 0, 0, 0, okMods, ozaki.ErrArg},
+		{"negative k, lengths agree", 1, 1, -1, 0, 0, 3, okMods, ozaki.ErrArg},
+		{"too many moduli", 1, 1, 1, 1, 1, maxModuli + 1, manyMods(maxModuli + 1), ozaki.ErrArg},
+		{"too many moduli, empty", 0, 0, 0, 0, 0, 0, manyMods(maxModuli + 1), ozaki.ErrArg},
 		{"dimension beyond a buffer", 1 << 40, 1, 1, 1 << 40, 1, 1 << 40 * 3, okMods, ozaki.ErrSize},
 		{"operand beyond a buffer", 1, 1, 1 << 33, 1 << 33, 1 << 33, 3, okMods, ozaki.ErrSize},
 		{"planes beyond a buffer", 1 << 16, 1 << 16, 1, 1 << 16, 1 << 16, 3 << 32, okMods, ozaki.ErrSize},
@@ -74,6 +85,11 @@ func TestCheckBatchShapeEmpty(t *testing.T) {
 		if _, err := checkBatchShape(m, n, k, m*k, n*k, okMods, m*n*3, false, maxBufferBytes); err != nil {
 			t.Errorf("%v: %v", c, err)
 		}
+	}
+	// an empty product is accepted whatever the other dimension, which is
+	// checked for its length only (no buffer is sized from it)
+	if _, err := checkBatchShape(1<<40, 0, 1, 1<<40, 0, okMods, 0, false, maxBufferBytes); err != nil {
+		t.Errorf("empty n with huge m: %v", err)
 	}
 }
 

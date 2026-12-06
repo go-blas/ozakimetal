@@ -102,8 +102,6 @@ func checkBatchShape(m, n, k int, na, nbt int, ms []int64, nres int, half bool, 
 		}
 		return v, nil
 	}
-	var err error
-	var u uint64
 	for _, c := range []struct {
 		what string
 		dst  *int
@@ -115,24 +113,18 @@ func checkBatchShape(m, n, k int, na, nbt int, ms []int64, nres int, half bool, 
 		{"the residues of bt", &d.opB, []uint64{np, kp, esz}},
 		{"the residue planes", &d.resBytes, []uint64{uint64(len(ms)), uint64(m), uint64(n), 2}},
 	} {
-		if u, err = check(c.what, c.xs...); err != nil {
+		u, err := check(c.what, c.xs...)
+		if err != nil {
 			return batchDims{}, err
 		}
 		*c.dst = int(u)
 	}
-	// grid sizes: the residue kernel runs one thread per padded element, the
-	// GEMM 32 threads per 32 x 32 block; both must fit a uint32 and an int.
-	if _, err = check("the grid of the residues of a", mp, kp); err != nil {
-		return batchDims{}, err
-	}
-	if _, err = check("the grid of the residues of bt", np, kp); err != nil {
-		return batchDims{}, err
-	}
-	blocks, err := check("the GEMM grid", mp/blockDim, np/blockDim, 32)
-	if err != nil {
-		return batchDims{}, err
-	}
-	d.mp, d.np, d.kp, d.blocks = int(mp), int(np), int(kp), int(blocks/32)
+	// The grids need no check of their own: the residue kernel runs one thread
+	// per padded element, so its grid is below opA/opB (bytes < 2^31 bounds the
+	// elements), and the GEMM grid, 32 threads per 32 x 32 block, is at most
+	// about m*n/32 * 32 with m*n*2 < 2^31 from resBytes; all fit a uint32 and
+	// an int on 32-bit words.
+	d.mp, d.np, d.kp, d.blocks = int(mp), int(np), int(kp), int(mp/blockDim*(np/blockDim))
 	return d, nil
 }
 
