@@ -32,6 +32,15 @@ type Batch struct {
 
 var _ ozaki.BatchBackend = (*Batch)(nil)
 
+// Seams the tests replace to reach the failure paths of newBatch.
+var (
+	batchKernelFor = batchSource
+	redEntry       = "red"
+	mmbEntry       = "mmb"
+	geometryGate   = requireGeometry
+	residueProbe   = runResidueProbe
+)
+
 // OpenBatch is Open for the batch path: it opens a Backend, builds the batch
 // kernels on the same device, measures the geometry of the GEMM kernel, and
 // runs a self-probe of Residues (the lying pattern, a residue plane longer
@@ -58,25 +67,25 @@ func newBatch(b *Backend, probe bool) (*Batch, error) {
 	if b.half {
 		typ = "half"
 	}
-	lib, err := b.dev.Compile(batchSource(typ, b.kc))
+	lib, err := b.dev.Compile(batchKernelFor(typ, b.kc))
 	if err != nil {
 		return nil, fmt.Errorf("%w: compiling the %s batch kernels: %v", ErrNoMatrixUnit, typ, err)
 	}
 	bt := &Batch{Backend: b, lib: lib}
-	if bt.red, err = lib.Pipeline("red"); err != nil {
+	if bt.red, err = lib.Pipeline(redEntry); err != nil {
 		bt.release()
 		return nil, fmt.Errorf("%w: building the residue pipeline: %v", ErrNoMatrixUnit, err)
 	}
-	if bt.mmb, err = lib.Pipeline("mmb"); err != nil {
+	if bt.mmb, err = lib.Pipeline(mmbEntry); err != nil {
 		bt.release()
 		return nil, fmt.Errorf("%w: building the batch GEMM pipeline: %v", ErrNoMatrixUnit, err)
 	}
-	if err := requireGeometry(b.dev, bt.mmb, b.geo); err != nil {
+	if err := geometryGate(b.dev, bt.mmb, b.geo); err != nil {
 		bt.release()
 		return nil, fmt.Errorf("batch kernel: %w", err)
 	}
 	if probe {
-		if err := runResidueProbe(bt.Residues); err != nil {
+		if err := residueProbe(bt.Residues); err != nil {
 			bt.release()
 			return nil, err
 		}
