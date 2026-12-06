@@ -149,7 +149,7 @@ func TestCheckBatchShapeAllocatesNothing(t *testing.T) {
 
 func TestKcOf(t *testing.T) {
 	for mod := int64(2); mod <= maxModulus; mod++ {
-		kc := kcOf(mod)
+		kc := kcOf(KC, mod)
 		rho := mod / 2
 		if kc < KC || kc%KC != 0 {
 			t.Fatalf("mod %d: kc %d", mod, kc)
@@ -157,6 +157,143 @@ func TestKcOf(t *testing.T) {
 		if kc > KC && int64(kc)*rho*rho > lambda {
 			t.Fatalf("mod %d: kc %d overflows int32", mod, kc)
 		}
+	}
+	// the chunk is the argument, not the constant
+	for _, chunk := range []int{8, 100, 1032} {
+		for mod := int64(2); mod <= maxModulus; mod++ {
+			if got := kcOf(chunk, mod); got < chunk || got%chunk != 0 {
+				t.Fatalf("chunk %d mod %d: %d", chunk, mod, got)
+			}
+		}
+	}
+	// rho = 128: 2147483647/16384 = 131071 -> 131000; rho = 1: 2147483647 -> 2147483600
+	if got := kcOf(100, 256); got != 131000 || kcOf(100, 2) != 2147483600 {
+		t.Errorf("kcOf(100, 256) = %d, kcOf(100, 2) = %d", got, kcOf(100, 2))
+	}
+}
+
+// The grid bound is enforced: with maxGrid lowered, each grid refuses with
+// ErrSize, and the same call passes under the real bound.
+func TestCheckBatchShapeGrids(t *testing.T) {
+	const m, n, k = 64, 64, 64 // mp*kp = 4096 threads, 4 blocks = 128 threads
+	ms := okMods
+	call := func() error {
+		_, err := checkBatchShape(m, n, k, m*k, n*k, ms, len(ms)*m*n, false, maxBufferBytes)
+		return err
+	}
+	if err := call(); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		name string
+		grid uint64
+		ok   bool
+	}{{"residue grids at the limit", 4096, true}, {"residue grid one over", 4095, false}, {"every grid over", 127, false}} {
+		swap(t, &maxGrid, c.grid)
+		err := call()
+		if c.ok && err != nil || !c.ok && !errors.Is(err, ozaki.ErrSize) {
+			t.Errorf("%s: err = %v", c.name, err)
+		}
+	}
+}
+
+// Each residue grid on its own, by asymmetric shapes: m=32, n=1024, k=8 has
+// grids a 32*8 = 256, bt 1024*8 = 8192, GEMM 32 blocks * 32 = 1024; the
+// transposed shape swaps the first two.
+func TestCheckBatchShapeEachResidueGrid(t *testing.T) {
+	swap(t, &maxGrid, 4096)
+	ms := okMods[:1]
+	if _, err := checkBatchShape(32, 1024, 8, 32*8, 1024*8, ms, 32*1024, false, maxBufferBytes); !errors.Is(err, ozaki.ErrSize) {
+		t.Errorf("grid of bt: err = %v", err)
+	}
+	if _, err := checkBatchShape(1024, 32, 8, 1024*8, 32*8, ms, 32*1024, false, maxBufferBytes); !errors.Is(err, ozaki.ErrSize) {
+		t.Errorf("grid of a: err = %v", err)
+	}
+}
+
+// GEMM grid alone: square shapes where the blocks*32 grid is the larger.
+func TestCheckBatchShapeGEMMGridRefuses(t *testing.T) {
+	// m=n=1024, k=8: residue grids 1024*8 = 8192, GEMM 1024 blocks * 32 = 32768
+	swap(t, &maxGrid, 16384)
+	ms := okMods[:1]
+	_, err := checkBatchShape(1024, 1024, 8, 1024*8, 1024*8, ms, 1024*1024, false, maxBufferBytes)
+	if !errors.Is(err, ozaki.ErrSize) {
+		t.Errorf("err = %v", err)
+	}
+}
+
+// Every remaining limit refuses on its own, and the value just below passes.
+func TestCheckBatchShapeEachBufferLimit(t *testing.T) {
+	ms := okMods
+	// 40 x 40 x 64, float: rawA = rawB = 40*64*8 = 20480. The limit is strict.
+	const m, n, k = 40, 40, 64
+	if _, err := checkBatchShape(m, n, k, m*k, n*k, ms, len(ms)*m*n, false, 20480); !errors.Is(err, ozaki.ErrSize) {
+		t.Errorf("limit == operand size: err = %v", err)
+	}
+	// Each padded operand and the planes alone: every other buffer is below the
+	// limit. float, k=1 pads to 8: opA = mp*8*4, opB = np*8*4 (32 rows = 1024
+	// bytes, 64 rows = 2048), the planes are nmod*m*n*2.
+	for _, c := range []struct {
+		what    string
+		m, n, k int
+		ms      []int64
+		limit   int64
+	}{
+		{"the residues of a", 33, 1, 1, ms[:1], 2048},         // opA 2048; rawA 264, opB 1024
+		{"the residues of bt", 1, 33, 1, ms[:1], 2048},        // opB 2048; rawB 264, opA 1024
+		{"the residue planes", 1, 1, 1, manyMods(1024), 1500}, // planes 2048; opA = opB = 1024
+	} {
+		if _, err := checkBatchShape(c.m, c.n, c.k, c.m*c.k, c.n*c.k, c.ms, len(c.ms)*c.m*c.n, false, c.limit); !errors.Is(err, ozaki.ErrSize) {
+			t.Errorf("%s: err = %v", c.what, err)
+		}
+		if _, err := checkBatchShape(c.m, c.n, c.k, c.m*c.k, c.n*c.k, c.ms, len(c.ms)*c.m*c.n, false, c.limit+1000); err != nil {
+			t.Errorf("%s: a larger limit must pass: %v", c.what, err)
+		}
+	}
+	if _, err := checkBatchShape(m, n, k, m*k, n*k, ms, len(ms)*m*n, false, 20481); err != nil {
+		t.Errorf("limit 20481 must pass: %v", err)
+	}
+	// the other operand alone: a small, bt large
+	if _, err := checkBatchShape(1, 40, 64, 64, 40*64, ms, 3*40, false, 20480); !errors.Is(err, ozaki.ErrSize) {
+		t.Errorf("operand bt: err = %v", err)
+	}
+	if _, err := checkBatchShape(40, 1, 64, 40*64, 64, ms, 3*40, false, 20480); !errors.Is(err, ozaki.ErrSize) {
+		t.Errorf("operand a: err = %v", err)
+	}
+	// 1 x 1 x 8 with a limit of 1024: the padded operands are 32*8*4 = 1024 bytes (strict)
+	if _, err := checkBatchShape(1, 1, 8, 8, 8, ms, 3, false, 1024); !errors.Is(err, ozaki.ErrSize) {
+		t.Errorf("padded operand: err = %v", err)
+	}
+	// dimensions above the limit, one at a time
+	for _, d := range [][3]int{{200, 1, 1}, {1, 200, 1}, {1, 1, 200}} {
+		if _, err := checkBatchShape(d[0], d[1], d[2], d[0]*d[2], d[1]*d[2], ms[:1], d[0]*d[1], false, 100); !errors.Is(err, ozaki.ErrSize) {
+			t.Errorf("%v: err = %v", d, err)
+		}
+	}
+	// the number of moduli: the most (one more is refused in TestCheckBatchShapeRefusals)
+	mm := manyMods(maxModuli)
+	if _, err := checkBatchShape(1, 1, 1, 1, 1, mm, maxModuli, false, maxBufferBytes); err != nil {
+		t.Errorf("%d moduli: %v", maxModuli, err)
+	}
+	// the extreme moduli
+	for _, mod := range []int64{2, maxModulus} {
+		if _, err := checkBatchShape(1, 1, 1, 1, 1, []int64{mod}, 1, false, maxBufferBytes); err != nil {
+			t.Errorf("modulus %d: %v", mod, err)
+		}
+	}
+}
+
+// The table of powers of two: the strict limit, the extreme exponent, and the
+// overflow of top+1.
+func TestTableBytesLimits(t *testing.T) {
+	if v, err := tableBytes(971, 3, 3*972*4+1); err != nil || v != 3*972*4 {
+		t.Errorf("v %d err %v", v, err)
+	}
+	if _, err := tableBytes(971, 3, 3*972*4); !errors.Is(err, ozaki.ErrSize) {
+		t.Errorf("strict limit: %v", err)
+	}
+	if _, err := tableBytes(math.MaxInt, 3, maxBufferBytes); !errors.Is(err, ozaki.ErrSize) {
+		t.Errorf("top = MaxInt: %v", err)
 	}
 }
 

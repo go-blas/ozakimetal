@@ -2,10 +2,12 @@ package ozakimetal
 
 import (
 	"errors"
+	"fmt"
 	"math"
 	"math/rand"
 	"os"
 	"slices"
+	"sync"
 	"testing"
 
 	"github.com/go-blas/blas/ozaki"
@@ -257,4 +259,106 @@ func TestBatchClosed(t *testing.T) {
 		t.Errorf("err = %v", err)
 	}
 	b.Close() // idempotent
+}
+
+// The largest exponent of a finite binary64 (top = 971): the table of powers of
+// two has 972 rows, and operands of 2^1023 scale reduce exactly.
+func TestResiduesTop971(t *testing.T) {
+	b := gpuBatchOrSkip(t)
+	const m, n, k = 3, 4, 5
+	r := rand.New(rand.NewSource(971))
+	a, bt := randOperand(r, m*k, false), randOperand(r, n*k, false)
+	a[0], a[7] = math.MaxFloat64, -math.MaxFloat64
+	bt[1], bt[9] = -math.MaxFloat64, math.Ldexp(1, 1023)
+	if top, err := scanOperand(append(slices.Clone(a), bt...)); err != nil || top != 971 {
+		t.Fatalf("the operands do not reach top 971: %d %v", top, err)
+	}
+	for _, ms := range [][]int64{{256}, {255, 253, 251}, {256, 255, 253, 251, 247, 3, 2, 7}} {
+		want := make([]uint16, len(ms)*m*n)
+		got := make([]uint16, len(want))
+		if err := (ozaki.CPUBatch{}).Residues(m, n, k, a, bt, ms, want); err != nil {
+			t.Fatal(err)
+		}
+		if err := b.Residues(m, n, k, a, bt, ms, got); err != nil {
+			t.Fatal(err)
+		}
+		if !slices.Equal(got, want) {
+			t.Errorf("moduli %v: top 971 residues differ from CPUBatch", ms)
+		}
+	}
+}
+
+// ozaki.Gemm through Batch and through ozaki.CPUBatch give the same bits.
+func TestGemmBatchEqualsCPUBatch(t *testing.T) {
+	bt := gpuBatchOrSkip(t)
+	r := rand.New(rand.NewSource(13))
+	for _, mods := range []int{0, 16, 24} {
+		shapes := [][3]int{{5, 7, 9}, {33, 35, 300}, {64, 40, 1100}}
+		if testing.Short() {
+			shapes = shapes[:2]
+		}
+		for _, s := range shapes {
+			m, n, k := s[0], s[1], s[2]
+			a, b := make([]float64, m*k), make([]float64, k*n)
+			for i := range a {
+				a[i] = r.NormFloat64() * 1e3
+			}
+			for i := range b {
+				b[i] = r.NormFloat64() * 1e-2
+			}
+			c1, c2 := make([]float64, m*n), make([]float64, m*n)
+			if err := ozaki.Gemm(m, n, k, a, m, b, k, c1, m, &ozaki.Options{Moduli: mods, Backend: bt}); err != nil {
+				t.Fatalf("batch %v: %v", s, err)
+			}
+			if err := ozaki.Gemm(m, n, k, a, m, b, k, c2, m, &ozaki.Options{Moduli: mods, Backend: ozaki.CPUBatch{}}); err != nil {
+				t.Fatalf("cpu batch %v: %v", s, err)
+			}
+			for i := range c1 {
+				if math.Float64bits(c1[i]) != math.Float64bits(c2[i]) {
+					t.Fatalf("moduli %d shape %v: element %d differs: %v vs %v", mods, s, i, c1[i], c2[i])
+				}
+			}
+		}
+	}
+}
+
+// Residues is safe for concurrent use: calls on one Batch are serialised by its
+// lock (the scans and checks run outside it, on the caller's own data), each
+// gets its own result. Run under -race.
+func TestResiduesConcurrent(t *testing.T) {
+	b := gpuBatchOrSkip(t)
+	const workers, rounds = 8, 6
+	var wg sync.WaitGroup
+	errs := make(chan error, workers)
+	for w := 0; w < workers; w++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			r := rand.New(rand.NewSource(int64(100 + w)))
+			for i := 0; i < rounds; i++ {
+				m, n, k := 1+r.Intn(40), 1+r.Intn(40), 1+r.Intn(1500)
+				ms := []int64{256, 255, 253}[:1+r.Intn(3)]
+				a, bt := randOperand(r, m*k, i%2 == 1), randOperand(r, n*k, i%2 == 1)
+				want := make([]uint16, len(ms)*m*n)
+				got := make([]uint16, len(want))
+				if err := (ozaki.CPUBatch{}).Residues(m, n, k, a, bt, ms, want); err != nil {
+					errs <- err
+					return
+				}
+				if err := b.Residues(m, n, k, a, bt, ms, got); err != nil {
+					errs <- err
+					return
+				}
+				if !slices.Equal(got, want) {
+					errs <- fmt.Errorf("worker %d round %d (%d x %d x %d): residues differ", w, i, m, n, k)
+					return
+				}
+			}
+		}()
+	}
+	wg.Wait()
+	close(errs)
+	for err := range errs {
+		t.Error(err)
+	}
 }
