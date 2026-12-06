@@ -3,6 +3,7 @@ package ozakimetal
 import (
 	"errors"
 	"math"
+	"math/bits"
 	"testing"
 
 	"github.com/go-blas/blas/ozaki"
@@ -12,6 +13,10 @@ import (
 
 var okMods = []int64{256, 255, 253}
 
+// one is not a constant, so shifts of it compile where the result would not fit
+// an int (32-bit platforms); the tests that use it run on 64-bit only.
+var one = 1
+
 func manyMods(n int) []int64 {
 	ms := make([]int64, n)
 	for i := range ms {
@@ -20,15 +25,17 @@ func manyMods(n int) []int64 {
 	return ms
 }
 
+type shapeCase struct {
+	name       string
+	m, n, k    int
+	na, nb, nr int
+	ms         []int64
+	want       error
+}
+
 func TestCheckBatchShapeRefusals(t *testing.T) {
 	big := int(math.MaxInt)
-	cases := []struct {
-		name       string
-		m, n, k    int
-		na, nb, nr int
-		ms         []int64
-		want       error
-	}{
+	cases := []shapeCase{
 		{"negative m", -1, 1, 1, 0, 1, 0, okMods, ozaki.ErrArg},
 		{"negative n", 1, -1, 1, 1, 0, 0, okMods, ozaki.ErrArg},
 		{"negative k", 1, 1, -1, 0, 0, 3, okMods, ozaki.ErrArg},
@@ -49,9 +56,12 @@ func TestCheckBatchShapeRefusals(t *testing.T) {
 		{"negative k, lengths agree", 1, 1, -1, 0, 0, 3, okMods, ozaki.ErrArg},
 		{"too many moduli", 1, 1, 1, 1, 1, maxModuli + 1, manyMods(maxModuli + 1), ozaki.ErrArg},
 		{"too many moduli, empty", 0, 0, 0, 0, 0, 0, manyMods(maxModuli + 1), ozaki.ErrArg},
-		{"dimension beyond a buffer", 1 << 40, 1, 1, 1 << 40, 1, 1 << 40 * 3, okMods, ozaki.ErrSize},
-		{"operand beyond a buffer", 1, 1, 1 << 33, 1 << 33, 1 << 33, 3, okMods, ozaki.ErrSize},
-		{"planes beyond a buffer", 1 << 16, 1 << 16, 1, 1 << 16, 1 << 16, 3 << 32, okMods, ozaki.ErrSize},
+	}
+	if bits.UintSize == 64 { // these sizes do not fit an int on a 32-bit platform
+		cases = append(cases,
+			shapeCase{"dimension beyond a buffer", one << 40, 1, 1, one << 40, 1, one << 40 * 3, okMods, ozaki.ErrSize},
+			shapeCase{"operand beyond a buffer", 1, 1, one << 33, one << 33, one << 33, 3, okMods, ozaki.ErrSize},
+			shapeCase{"planes beyond a buffer", 1 << 16, 1 << 16, 1, 1 << 16, 1 << 16, 3 * one << 32, okMods, ozaki.ErrSize})
 	}
 	for _, c := range cases {
 		_, err := checkBatchShape(c.m, c.n, c.k, c.na, c.nb, c.ms, c.nr, false, maxBufferBytes)
@@ -88,8 +98,10 @@ func TestCheckBatchShapeEmpty(t *testing.T) {
 	}
 	// an empty product is accepted whatever the other dimension, which is
 	// checked for its length only (no buffer is sized from it)
-	if _, err := checkBatchShape(1<<40, 0, 1, 1<<40, 0, okMods, 0, false, maxBufferBytes); err != nil {
-		t.Errorf("empty n with huge m: %v", err)
+	if bits.UintSize == 64 {
+		if _, err := checkBatchShape(one<<40, 0, 1, one<<40, 0, okMods, 0, false, maxBufferBytes); err != nil {
+			t.Errorf("empty n with huge m: %v", err)
+		}
 	}
 }
 
@@ -128,7 +140,7 @@ func TestCheckBatchShapeAllocatesNothing(t *testing.T) {
 	big := int(math.MaxInt)
 	n := testing.AllocsPerRun(50, func() {
 		_, _ = checkBatchShape(big, big, big, 0, 0, okMods, 0, false, maxBufferBytes)
-		_, _ = checkBatchShape(1<<40, 1, 1, 1<<40, 1, okMods, 3<<40, false, maxBufferBytes)
+		_, _ = checkBatchShape(one<<30, 1, 1, one<<30, 1, okMods, 3*(one<<30), false, 1<<20)
 	})
 	if n > 16 {
 		t.Errorf("%v allocations for two refusals", n)
@@ -152,7 +164,7 @@ func FuzzCheckBatchShape(f *testing.F) {
 	f.Add(2, 2, 2, 4, 4, 12, 3, int64(256), false)
 	f.Add(-1, 1, 1, 0, 1, 0, 1, int64(2), true)
 	f.Add(math.MaxInt, math.MaxInt, 1, 0, 0, 0, 1, int64(255), false)
-	f.Add(1<<40, 1, 1, 1<<40, 1, 1<<40, 1, int64(257), true)
+	f.Add(1<<30, 1, 1, 1<<30, 1, 1<<30, 1, int64(257), true)
 	f.Fuzz(func(t *testing.T, m, n, k, na, nb, nr, nmod int, mod0 int64, half bool) {
 		if nmod < 0 || nmod > 2*maxModuli {
 			return
